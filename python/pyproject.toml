@@ -57,7 +57,7 @@ aletheia = ["py.typed", "*.pyi"]
 
 [project.optional-dependencies]
 can = ["python-can>=4.6.1"]
-yaml = ["pyyaml>=6.0.3"]
+yaml = ["pyyaml>=6.0.4"]
 excel = ["openpyxl>=3.1.5"]
 # Self-reference the individual extras so version pins live in exactly one
 # place (SSOT). Editing can/yaml/excel above automatically flows through
@@ -104,8 +104,8 @@ dev = [
     # fixed seed without promising them across its releases.  So every install
     # draws what CI draws, and a bump of this pin is the one change that can
     # move the sample.
-    "hypothesis==6.170.17",
-    "pylint>=4.1.4,<5",
+    "hypothesis==6.170.28",
+    "pylint>=4.1.5,<5",
     "basedpyright>=1.40.2,<2",
     # ruff drives the ruff(ALL) lint + format gate; minor-level pin, because
     # ruff is pre-1.0 and new rules land in minor bumps, so a minor bump is a
@@ -141,7 +141,7 @@ dev = [
     # the node kinds and field names the gate reads, and the parser's release
     # which grammar versions it loads, so a bump is a deliberate act that
     # re-runs the gate.
-    "tree-sitter==0.26.1",
+    "tree-sitter==0.27.0",
     "tree-sitter-go==0.25.0",
     "tree-sitter-rust==0.24.2",
     # setuptools builds the binding's wheel in the ``check-python-wheel`` gate,
