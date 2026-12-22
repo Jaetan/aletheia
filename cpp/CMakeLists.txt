@@ -35,6 +35,19 @@ string(REGEX REPLACE "\n.*" "" ALETHEIA_COMPILER_LINE "${ALETHEIA_COMPILER_LINE}
 string(MAKE_C_IDENTIFIER "${ALETHEIA_COMPILER_LINE}" ALETHEIA_COMPILER_LINE)
 add_compile_definitions(ALETHEIA_COMPILER=${ALETHEIA_COMPILER_LINE})
 
+# The standard library's headers are put in place under a date of their own too,
+# so the version the library gives itself is a flag beside the compiler's:
+# libstdc++'s release date or libc++'s number, read with the configured flags,
+# which can choose the library.
+separate_arguments(ALETHEIA_LIBRARY_FLAGS UNIX_COMMAND "${CMAKE_CXX_FLAGS}")
+execute_process(COMMAND "${CMAKE_CXX_COMPILER}" ${ALETHEIA_LIBRARY_FLAGS}
+    -x c++ -include version -dM -E /dev/null
+    OUTPUT_VARIABLE ALETHEIA_LIBRARY_MACROS)
+if(NOT ALETHEIA_LIBRARY_MACROS MATCHES "#define (__GLIBCXX__|_LIBCPP_VERSION) ([0-9]+)")
+    message(FATAL_ERROR "The C++ standard library tells no version of its own.")
+endif()
+add_compile_definitions(ALETHEIA_LIBRARY=${CMAKE_MATCH_2})
+
 # Default to Release when no build type is specified (avoids -O0 benchmarks)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)

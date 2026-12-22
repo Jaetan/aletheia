@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: 2025 Nicolas Pelletier
 # SPDX-License-Identifier: BSD-2-Clause
-"""A C++ build tree compiles its files again once its compiler is another one.
+"""A C++ build tree compiles its files again once its compiler or its library is another one.
 
-A compiler upgraded in place moves no date a build reads, so a tree could keep
-the objects of the last one and pass every C++ gate without the new one.  The
-tests configure ``cpp/CMakeLists.txt`` itself, as far as the libraries it
-fetches, through a compiler whose version line they write.
+A compiler or a standard library upgraded in place moves no date a build reads,
+so a tree could keep the objects made with the last one and pass every C++ gate
+without the new one.  The tests configure ``cpp/CMakeLists.txt`` itself, as far
+as the libraries it fetches, through a compiler whose version line they write,
+and whose standard library's macros they write too.
 """
 
 from __future__ import annotations
@@ -27,12 +28,22 @@ pytestmark = pytest.mark.process("which files cmake and make compile again is th
 
 # What a compiler prints for ``--version``: a line that names its release, then others.
 VersionText = NewType("VersionText", str)
+# The macros a compiler prints for the standard library's ``<version>`` header.
+MacroText = NewType("MacroText", str)
 # How often the tree's one file has been compiled.
 CompileCount = NewType("CompileCount", int)
 
 _OLD = VersionText("Some clang version 23.1.5 (2)\nInstalledDir: /one\n")
 _NEW = VersionText("Some clang version 23.1.8 (1)\nInstalledDir: /one\n")
 _OLD_ELSEWHERE = VersionText("Some clang version 23.1.5 (2)\nInstalledDir: /two\n")
+
+_LIBRARY = MacroText("#define _GLIBCXX_RELEASE 16\n#define __GLIBCXX__ 20261120\n")
+_NEW_LIBRARY = MacroText("#define _GLIBCXX_RELEASE 16\n#define __GLIBCXX__ 20261205\n")
+_LIBRARY_AND_MORE = MacroText(f"#define __cpp_lib_ranges 202302L\n{_LIBRARY}")
+_OTHER_LIBRARY = MacroText("#define _LIBCPP_VERSION 230105\n")
+_NEW_OTHER_LIBRARY = MacroText("#define _LIBCPP_VERSION 230108\n")
+# A configured flag, and what the compiler prints for the library it chooses.
+_CHOICE = CommandWord("-DTHE_OTHER_LIBRARY")
 
 # Ends the configure where the build file turns to the libraries it fetches, with
 # one file to compile in their place, so that no test reads the network.
@@ -45,11 +56,16 @@ macro(include name)
     _include("${name}" ${ARGN})
 endmacro()
 """
-# Clang under the version text the test wrote, noting each compile of the one file.
+# Clang under the version text and the library's macros the test wrote, noting each
+# compile of the one file.
 _COMPILER = """\
 #!/bin/sh
 if [ "$1" = --version ]; then exec cat "@SCRATCH@/version"; fi
-case "$*" in *unit.cpp*) echo compiled >> "@SCRATCH@/compiles" ;; esac
+case "$*" in
+    *-DTHE_OTHER_LIBRARY*"-include version"*) exec cat "@SCRATCH@/chosen" ;;
+    *"-include version"*) exec cat "@SCRATCH@/library" ;;
+    *unit.cpp*) echo compiled >> "@SCRATCH@/compiles" ;;
+esac
 exec clang++-23 "$@"
 """
 
@@ -73,8 +89,8 @@ class _Tree(NamedTuple):
         done = subprocess.run(command, env=environment, capture_output=True, text=True, check=False)
         return _Answer(ExitStatus(done.returncode), Prose(done.stderr))
 
-    def configured(self) -> _Answer:
-        """Configure the tree, or configure it again."""
+    def configured(self, *flags: CommandWord) -> _Answer:
+        """Configure the tree with those compile flags, or configure it again."""
         return self._cmake(
             CommandWord("-S"),
             CommandWord(str(REPO_ROOT / "cpp")),
@@ -82,12 +98,19 @@ class _Tree(NamedTuple):
             CommandWord(str(self.scratch / "tree")),
             CommandWord(f"-DCMAKE_CXX_COMPILER={self.scratch / 'compiler'}"),
             CommandWord(f"-DCMAKE_PROJECT_aletheia-cpp_INCLUDE={self.scratch / 'first.cmake'}"),
+            CommandWord(f"-DCMAKE_CXX_FLAGS={' '.join(flags)}"),
         )
 
-    def compiles_under(self, version: VersionText) -> CompileCount:
-        """Configure and build under a compiler of that version, and count every compile so far."""
+    def compiles_under(
+        self,
+        version: VersionText,
+        library: MacroText = _LIBRARY,
+        flags: tuple[CommandWord, ...] = (),
+    ) -> CompileCount:
+        """Configure and build under that compiler and library, and count every compile so far."""
         _ = (self.scratch / "version").write_text(version, encoding="ascii")
-        configured = self.configured()
+        _ = (self.scratch / "library").write_text(library, encoding="ascii")
+        configured = self.configured(*flags)
         assert configured.status == 0, configured.errors
         built = self._cmake(CommandWord("--build"), CommandWord(str(self.scratch / "tree")))
         assert built.status == 0, built.errors
@@ -115,11 +138,44 @@ def test_a_file_is_kept_under_the_same_compiler(tmp_path: Path) -> None:
     assert [tree.compiles_under(version) for version in (_OLD, _OLD, _OLD_ELSEWHERE)] == [1, 1, 1]
 
 
-def test_the_version_reaches_the_compiler_as_one_plain_word(tmp_path: Path) -> None:
-    """The mutation plugin splits the recorded command line, so a space would cut the flag."""
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        pytest.param(_LIBRARY, _NEW_LIBRARY, id="libstdcxx"),
+        pytest.param(_OTHER_LIBRARY, _NEW_OTHER_LIBRARY, id="libcxx"),
+    ],
+)
+def test_a_file_is_compiled_again_under_another_library(
+    tmp_path: Path, old: MacroText, new: MacroText
+) -> None:
+    """An upgrade of the standard library alone compiles the files again."""
+    tree = _tree(tmp_path)
+    assert [tree.compiles_under(_OLD, library) for library in (old, new)] == [1, 2]
+
+
+def test_a_file_is_kept_under_the_same_library(tmp_path: Path) -> None:
+    """The library's own version decides alone, whatever other macros it defines."""
+    tree = _tree(tmp_path)
+    counts = [tree.compiles_under(_OLD, library) for library in (_LIBRARY, _LIBRARY_AND_MORE)]
+    assert counts == [1, 1]
+
+
+def test_the_library_is_the_one_the_configured_flags_choose(tmp_path: Path) -> None:
+    """A flag can choose another library, whose upgrade compiles the files again."""
+    tree = _tree(tmp_path)
+    counts: list[CompileCount] = []
+    for chosen in (_OTHER_LIBRARY, _NEW_OTHER_LIBRARY):
+        _ = (tmp_path / "chosen").write_text(chosen, encoding="ascii")
+        counts.append(tree.compiles_under(_OLD, flags=(_CHOICE,)))
+    assert counts == [1, 2]
+
+
+def test_the_versions_reach_the_compiler_as_plain_words(tmp_path: Path) -> None:
+    """The mutation plugin splits the recorded command line, so a space would cut a flag."""
     _ = _tree(tmp_path).compiles_under(_OLD)
     database = (tmp_path / "tree" / "compile_commands.json").read_text(encoding="utf-8")
     assert " -DALETHEIA_COMPILER=Some_clang_version_23_1_5__2_ " in database
+    assert " -DALETHEIA_LIBRARY=20261120 " in database
 
 
 def test_a_compiler_that_tells_no_version_stops_the_configure(tmp_path: Path) -> None:
@@ -127,3 +183,13 @@ def test_a_compiler_that_tells_no_version_stops_the_configure(tmp_path: Path) ->
     refused = _tree(tmp_path).configured()
     assert refused.status == 1
     assert "execute_process failed" in refused.errors
+
+
+def test_a_library_that_tells_no_version_stops_the_configure(tmp_path: Path) -> None:
+    """A tree that cannot read its library's version would not see the next upgrade."""
+    tree = _tree(tmp_path)
+    _ = (tmp_path / "version").write_text(_OLD, encoding="ascii")
+    _ = (tmp_path / "library").write_text("#define _GLIBCXX_RELEASE 16\n", encoding="ascii")
+    refused = tree.configured()
+    assert refused.status == 1
+    assert "  The C++ standard library tells no version of its own.\n" in refused.errors
