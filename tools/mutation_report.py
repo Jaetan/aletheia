@@ -47,6 +47,9 @@ CrashedMutant = NewType("CrashedMutant", str)
 # A report file's name, as a run writes it into its artifact directory.
 ArtifactName = NewType("ArtifactName", str)
 
+# A release of a binding's tool, as the record pins it.
+ToolVersion = NewType("ToolVersion", str)
+
 # A route a C++ kill took, one of ``KILL_ROUTES`` in ``tools/mutation_routes.py``.
 KillRoute = NewType("KillRoute", str)
 
@@ -102,12 +105,8 @@ class Baseline(TypedDict):
     run_at: NotRequired[str]
     survivors_ledger: NotRequired[list[LedgerRow]]
     unobserved_ledger: NotRequired[list[UnobservedRow]]
-    # Mutants on lines no test executes, where the tool has that bucket: the
-    # count, and a ledger of the lines coverage cannot attribute to a test, a
-    # package-level constant being the case.  A run's not-covered mutant the
-    # ledger does not name is a line that lost its test.
-    not_covered: NotRequired[int]
-    not_covered_ledger: NotRequired[list[LedgerRow]]
+    # Mutants on lines no test executes, where the tool has that bucket.
+    not_covered: NotRequired[MutantCount]
     # Every mutant the tool made, whatever became of it, where it puts some in
     # buckets beyond killed, survived and timed out, which no other count reads.
     generated: NotRequired[MutantCount]
@@ -118,6 +117,7 @@ class BindingSpec(TypedDict):
     """One binding's entry under the YAML ``bindings`` mapping."""
 
     tool: NotRequired[str]
+    version: NotRequired[ToolVersion]
     # The files the lane must carry a mutant in, each repository-relative.
     hot_path: NotRequired[list[RelPath]]
     baseline: NotRequired[Baseline]
@@ -156,10 +156,8 @@ class DriftEntry(TypedDict):
     stale_ledger: NotRequired[list[LedgerRow]]
     unrecorded_unobserved_kills: NotRequired[list[UnobservedRow]]
     stale_unobserved_ledger: NotRequired[list[UnobservedRow]]
-    observed_not_covered: NotRequired[int]
-    baseline_not_covered: NotRequired[int]
-    unrecorded_not_covered: NotRequired[list[LedgerRow]]
-    stale_not_covered_ledger: NotRequired[list[LedgerRow]]
+    observed_not_covered: NotRequired[MutantCount | None]
+    baseline_not_covered: NotRequired[MutantCount]
     observed_total_mutants: NotRequired[MutantCount]
     baseline_total_mutants: NotRequired[MutantCount]
     observed_generated: NotRequired[MutantCount | None]
@@ -222,13 +220,15 @@ class Observed:
     no test observed, refused past their ceiling as timeouts are.
     ``generated``: every mutant the tool made, where it puts some in
     buckets beyond killed, survived and timed out, so a mutant that left the
-    surface for one of those moves a count.  ``routes``: the C++ census by
-    kill route.  ``mutated_files``: the files the run made a mutant in.
+    surface for one of those moves a count.  ``not_covered``: the mutants on
+    lines no test executes.  ``routes``: the C++ census by kill route.
+    ``mutated_files``: the files the run made a mutant in.
     """
 
     timeouts: int | None = None
     crashes: tuple[CrashedMutant, ...] | None = None
     generated: MutantCount | None = None
+    not_covered: MutantCount | None = None
     routes: RouteCensus | None = None
     mutated_files: frozenset[RelPath] | None = None
 

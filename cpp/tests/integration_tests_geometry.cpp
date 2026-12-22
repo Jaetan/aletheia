@@ -351,7 +351,7 @@ TEST_CASE("make_ffi_backend rejects rts_cores < 1", "[integration][ffi_backend]"
 // Event ack wire-contract tests.
 //
 // send_error and send_remote go through `parse_event_ack`, which is
-// authoritative for the `{"status":"ack"}` wire the real FFI returns, as
+// authoritative for the `{"status": "ack"}` wire the real FFI returns, as
 // Aletheia.Protocol.StreamState states. MockBackend's default
 // happens to return `"success"` — these tests exercise the real `"ack"`
 // path end-to-end, catching regressions where parse_success and
@@ -368,7 +368,7 @@ TEST_CASE("send_error returns ack via real FFI", "[integration][event_ack]") {
     REQUIRE(client.start_stream(std::stop_token{}).has_value());
 
     // send_error carries only a timestamp; the real FFI must return
-    // {"status":"ack"} and the Client must accept it.
+    // {"status": "ack"} and the Client must accept it.
     auto const r = client.send_error(std::stop_token{}, Timestamp{1'000});
     REQUIRE(r.has_value());
 
@@ -386,7 +386,7 @@ TEST_CASE("send_remote returns ack via real FFI", "[integration][event_ack]") {
     REQUIRE(client.start_stream(std::stop_token{}).has_value());
 
     // send_remote carries a timestamp + CAN id; the real FFI must return
-    // {"status":"ack"} and the Client must accept it.
+    // {"status": "ack"} and the Client must accept it.
     auto const id = CanId{StandardId::create(0x100).value()};
     auto const r = client.send_remote(std::stop_token{}, Timestamp{1'000}, id);
     REQUIRE(r.has_value());

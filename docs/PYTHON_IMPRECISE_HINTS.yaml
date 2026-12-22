@@ -1644,16 +1644,7 @@ hints:
     text: "type Step = dict[str, object]"
     count: 1
   - file: python/tests/test_mutation_run_gremlins.py
-    text: "dict[mutation_run.SurvivorKey, int]"
-    count: 1
-  - file: python/tests/test_mutation_run_gremlins.py
     text: "dict[str, BindingSpec]"
-    count: 1
-  - file: python/tests/test_mutation_run_gremlins.py
-    text: "int"
-    count: 1
-  - file: python/tests/test_mutation_run_gremlins.py
-    text: "object"
     count: 1
   - file: python/tests/test_mutation_run_ledger.py
     text: "dict[SurvivorKey, int] | None"
@@ -2997,7 +2988,7 @@ hints:
     count: 3
   - file: tools/mutation_drift.py
     text: "dict[SurvivorKey, int] | None"
-    count: 3
+    count: 1
   - file: tools/mutation_drift.py
     text: "dict[UnobservedKey, int] | None"
     count: 2
@@ -3009,7 +3000,7 @@ hints:
     count: 1
   - file: tools/mutation_report.py
     text: "NotRequired[int]"
-    count: 12
+    count: 9
   - file: tools/mutation_report.py
     text: "NotRequired[str]"
     count: 3
@@ -3068,16 +3059,10 @@ hints:
     text: "Mapping[str, str] | None"
     count: 1
   - file: tools/mutation_run.py
-    text: "dict[SurvivorKey, int]"
-    count: 2
-  - file: tools/mutation_run.py
     text: "dict[str, DriftEntry]"
     count: 1
   - file: tools/mutation_run.py
     text: "dict[str, float]"
-    count: 1
-  - file: tools/mutation_run.py
-    text: "dict[str, list[str]]"
     count: 1
   - file: tools/mutation_run.py
     text: "dict[str, str]"
@@ -3093,7 +3078,7 @@ hints:
     count: 2
   - file: tools/mutation_run.py
     text: "str"
-    count: 3
+    count: 2
   - file: tools/mutation_run.py
     text: "tuple[Path, Path] | str"
     count: 1
@@ -3114,7 +3099,7 @@ hints:
     count: 1
   - file: tools/mutation_rust.py
     text: "Mapping[str, object]"
-    count: 4
+    count: 3
   - file: tools/mutation_rust.py
     text: "dict[SurvivorKey, int]"
     count: 2

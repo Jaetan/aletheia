@@ -34,9 +34,8 @@ Always-on invariants, checked without running the mutation tools (which take
    whose first run reports ``first_run`` and gates nothing; a block for a
    binding the runner does not know is a record nothing reads.
 
-5. **Every ledger row still names a line of the tree.** The survivors, the
-   unobserved kills and the Go lane's not-covered mutants are each recorded by
-   mutator, file and the text of the
+5. **Every ledger row still names a line of the tree.** The survivors and the
+   unobserved kills are each recorded by mutator, file and the text of the
    source line, keyed on that text rather than on the line's number so that an
    edit above the site does not move a row and an edit of the site does.  What
    moves one, then, is a rename or a rewording, which nothing else notices: the
@@ -506,7 +505,6 @@ LedgerName = NewType("LedgerName", str)
 _LEDGERS = (
     LedgerName("survivors_ledger"),
     LedgerName("unobserved_ledger"),
-    LedgerName("not_covered_ledger"),
 )
 
 

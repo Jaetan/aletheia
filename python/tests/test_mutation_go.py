@@ -6,64 +6,78 @@ A shard sweeps the package under its own configuration with the other shards'
 files held out; the merge refuses shards that do not add up to the census
 they cut on, file by file.  Each refusal is staged here by a fixture that
 breaks exactly the claim it holds, and the end-to-end merge is shown to give
-the counts and the rows a whole sweep of the same mutants gives.
+the counts, the rows and the report a whole sweep of the same mutants gives.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import subprocess
 from dataclasses import dataclass, field
-from itertools import pairwise
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, NewType, TypedDict, cast
+from typing import TYPE_CHECKING, Final, NamedTuple, NewType, TypedDict, cast
 
 import pytest
 import yaml
+from _gremlins import GREMLINS, Gremlins, failed_census, install_gremlins, one_killed
 from _scratch_copies import install as install_copies
-from _stand_in import ScriptSource, ToolName, install_stand_in
 
 from tools import mutation_run
 from tools._common import RelPath
 from tools.mutation_go import (
     GO_CONFIG,
     GO_MERGE_STAGE,
-    GO_PACKAGE,
+    GO_RAW_LOG,
+    GO_REPORT,
     GO_SHARDS,
     GO_SHARDS_ENV,
     GO_STAGE_ENV,
     Binding,
     FilePattern,
     GremlinsLog,
-    PackageFile,
     ShardNumber,
     ShardRecord,
     ShardSweep,
     ShortSha,
     WallSeconds,
-    dry_run_census,
     go_stage,
+    go_survivor_rows,
     hold_out_pattern,
     is_go_shard,
     merge_refusal,
+    mutants_by_file,
+    shard_census_name,
     shard_config_text,
     shard_domain,
     shard_files,
     shard_log_name,
     shard_record_name,
-    swept_counts,
+    shard_report_name,
 )
+from tools.mutation_go_report import (
+    GO_PACKAGE,
+    GoMutant,
+    GoMutants,
+    GremlinsStatus,
+    LineNumber,
+    MutatorName,
+    PackageFile,
+    SourceLine,
+    read_gremlins_report,
+    spell_gremlins_report,
+    survivor_rows,
+)
+from tools.mutation_report import MutantCount, MutationReport, Observed
 
 from aletheia.common_types import Prose
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable
 
-    from _processes import CommandWord
     from _scratch_copies import ScratchCopies
 
     from tools.mutation_cpp_slices import MutantCounts
+    from tools.mutation_report import ArtifactName
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -71,7 +85,7 @@ _REPO = Path(__file__).resolve().parents[2]
 _StageText = NewType("_StageText", str)
 
 # A mutator gremlins can switch on, by its configuration name.
-_MutatorName = NewType("_MutatorName", str)
+_MutatorSwitch = NewType("_MutatorSwitch", str)
 
 
 class _Mutator(TypedDict):
@@ -85,38 +99,30 @@ class _Config(TypedDict):
     """The gremlins configuration as the package's file spells it."""
 
     unleash: _Unleash
-    mutants: dict[_MutatorName, _Mutator]
+    mutants: dict[_MutatorSwitch, _Mutator]
 
 
-# A dry run's listing and two shards' sweeps of the same three files, in
-# gremlins' own words: a.go and c.go in shard 1, b.go in shard 2.
-_DRY = GremlinsLog(
-    "Starting...\n"
-    + "Gathering coverage... done in 3s\n"
-    + "    RUNNABLE CONDITIONALS_NEGATION at a.go:1:2\n"
-    + "    RUNNABLE ARITHMETIC_BASE at a.go:3:4\n"
-    + " NOT COVERED CONDITIONALS_BOUNDARY at a.go:5:6\n"
-    + "    RUNNABLE CONDITIONALS_NEGATION at b.go:7:8\n"
-    + "    RUNNABLE INVERT_LOGICAL at b.go:9:1\n"
-    + "    RUNNABLE INVERT_LOGICAL at b.go:9:9\n"
-    + "    RUNNABLE CONDITIONALS_NEGATION at c.go:2:3\n"
-    + "\n"
-    + "Runnable: 6, Not covered: 1\n"
+def _mutant(file: PackageFile, line: LineNumber, status: GremlinsStatus) -> GoMutant:
+    """Build a mutant of that file and line, whose source names both."""
+    text = SourceLine(f"\tif {file}{line} {{")
+    return GoMutant(file, line, MutatorName("CONDITIONALS_NEGATION"), status, text)
+
+
+# The three files a.go, b.go and c.go as two shards sweep them, a.go and c.go
+# in shard 1 and b.go in shard 2, and as a dry run lists them.
+_SHARD_1: Final[GoMutants] = (
+    _mutant(PackageFile("a.go"), LineNumber(1), "KILLED"),
+    _mutant(PackageFile("a.go"), LineNumber(3), "LIVED"),
+    _mutant(PackageFile("a.go"), LineNumber(5), "NOT COVERED"),
+    _mutant(PackageFile("c.go"), LineNumber(2), "TIMED OUT"),
 )
-_SHARD_1 = GremlinsLog(
-    "      KILLED CONDITIONALS_NEGATION at a.go:1:2\n"
-    + "       LIVED ARITHMETIC_BASE at a.go:3:4\n"
-    + " NOT COVERED CONDITIONALS_BOUNDARY at a.go:5:6\n"
-    + "   TIMED OUT CONDITIONALS_NEGATION at c.go:2:3\n"
-    + "Killed: 1, Lived: 1, Not covered: 1\n"
-    + "Timed out: 1, Not viable: 0, Skipped: 0\n"
+_SHARD_2: Final[GoMutants] = (
+    _mutant(PackageFile("b.go"), LineNumber(7), "KILLED"),
+    _mutant(PackageFile("b.go"), LineNumber(9), "KILLED"),
+    _mutant(PackageFile("b.go"), LineNumber(11), "LIVED"),
 )
-_SHARD_2 = GremlinsLog(
-    "      KILLED CONDITIONALS_NEGATION at b.go:7:8\n"
-    + "      KILLED INVERT_LOGICAL at b.go:9:1\n"
-    + "       LIVED INVERT_LOGICAL at b.go:9:9\n"
-    + "Killed: 2, Lived: 1, Not covered: 0\n"
-    + "Timed out: 0, Not viable: 0, Skipped: 0\n"
+_DRY: Final[GoMutants] = tuple(
+    mutant._replace(status="RUNNABLE") for mutant in (*_SHARD_1, *_SHARD_2)
 )
 
 
@@ -144,11 +150,11 @@ def _sweeps(
         _path(PackageFile("empty.go")),
     ),
     files_2: tuple[RelPath, ...] = (_path(PackageFile("b.go")),),
-    log_2: GremlinsLog = _SHARD_2,
+    swept_2: GoMutants = _SHARD_2,
 ) -> list[ShardSweep]:
     return [
         ShardSweep(ShardRecord(ShardNumber(1), _DOMAIN, files_1, _CENSUS), _SHARD_1),
-        ShardSweep(ShardRecord(ShardNumber(2), _DOMAIN, files_2, _CENSUS), log_2),
+        ShardSweep(ShardRecord(ShardNumber(2), _DOMAIN, files_2, _CENSUS), swept_2),
     ]
 
 
@@ -224,11 +230,14 @@ def test_the_domain_is_the_package_s_sources_less_tests_generated_files_and_test
     assert not [path for path in domain if path.count("/") != 2]
 
 
-def test_a_census_counts_runnable_and_not_covered_alike() -> None:
+def test_a_file_s_mutants_count_alike_whatever_became_of_them() -> None:
     """The census is what the dry run lists, by file; a sweep's counts are what it reported."""
-    assert dry_run_census(_DRY) == _CENSUS
-    assert swept_counts(_SHARD_1) == {_path(PackageFile("a.go")): 3, _path(PackageFile("c.go")): 1}
-    assert swept_counts(_SHARD_2) == {_path(PackageFile("b.go")): 3}
+    assert mutants_by_file(_DRY) == _CENSUS
+    assert mutants_by_file(_SHARD_1) == {
+        _path(PackageFile("a.go")): 3,
+        _path(PackageFile("c.go")): 1,
+    }
+    assert mutants_by_file(_SHARD_2) == {_path(PackageFile("b.go")): 3}
 
 
 def test_the_shards_partition_the_domain_on_the_files_sizes(tmp_path: Path) -> None:
@@ -270,7 +279,7 @@ def test_shards_that_cut_on_different_censuses_are_refused() -> None:
     """A tree or a tool that differed between the shards' runs."""
     first, second = _sweeps()
     other = second.record._replace(census={**_CENSUS, _path(PackageFile("c.go")): 2})
-    refusal = merge_refusal([first, ShardSweep(other, second.log)])
+    refusal = merge_refusal([first, ShardSweep(other, second.mutants)])
     assert refusal is not None
     assert "censuses" in refusal
 
@@ -293,17 +302,18 @@ def test_a_census_file_outside_the_domain_is_refused() -> None:
     first, second = _sweeps()
     census = {**_CENSUS, _path(PackageFile("x_string.go")): 4}
     records = [shard.record._replace(census=census) for shard in (first, second)]
-    refusal = merge_refusal([ShardSweep(records[0], first.log), ShardSweep(records[1], second.log)])
+    refusal = merge_refusal(
+        [ShardSweep(records[0], first.mutants), ShardSweep(records[1], second.mutants)]
+    )
     assert refusal is not None
     assert "outside the shards' domain" in refusal
 
 
 def test_a_shard_short_of_its_census_is_refused() -> None:
     """A shard that excluded more than the other shards' files swept fewer mutants."""
-    short = GremlinsLog(str(_SHARD_2).replace("      KILLED INVERT_LOGICAL at b.go:9:1\n", ""))
-    refusal = merge_refusal(_sweeps(log_2=short))
-    assert refusal is not None
-    assert "b.go: swept 2, census 3" in refusal
+    assert merge_refusal(_sweeps(swept_2=_SHARD_2[1:])) == (
+        "Go shard 2 did not sweep its census: go/aletheia/b.go: swept 2, census 3"
+    )
 
 
 def test_a_shard_that_swept_a_file_it_does_not_claim_is_refused() -> None:
@@ -312,10 +322,15 @@ def test_a_shard_that_swept_a_file_it_does_not_claim_is_refused() -> None:
     Its sweep carries the generated file's mutants, which the census and its
     record do not, so the merge refuses it rather than counting them.
     """
-    extra = GremlinsLog(_SHARD_2 + "      KILLED CONDITIONALS_NEGATION at kind_string.go:4:2\n")
-    refusal = merge_refusal(_sweeps(log_2=extra))
-    assert refusal is not None
-    assert "kind_string.go: swept 1, census 0" in refusal
+    extra = _mutant(PackageFile("kind_string.go"), LineNumber(4), "KILLED")
+    assert merge_refusal(_sweeps(swept_2=(*_SHARD_2, extra))) == (
+        "Go shard 2 did not sweep its census: go/aletheia/kind_string.go: swept 1, census 0"
+    )
+
+
+def _log_of(number: ShardNumber) -> GremlinsLog:
+    """Spell the log a shard of these tests left."""
+    return GremlinsLog(f"what shard {number} printed\n")
 
 
 def _write_shard(directory: Path, sweep: ShardSweep, commit: ShortSha, secs: WallSeconds) -> None:
@@ -323,7 +338,9 @@ def _write_shard(directory: Path, sweep: ShardSweep, commit: ShortSha, secs: Wal
     shard_dir = directory / f"mutation-go-{number}" / commit
     shard_dir.mkdir(parents=True)
     _ = (shard_dir / shard_record_name(number)).write_text(json.dumps(sweep.record.to_json()))
-    _ = (shard_dir / shard_log_name(number)).write_text(sweep.log)
+    report = json.dumps(spell_gremlins_report(sweep.mutants))
+    _ = (shard_dir / shard_report_name(number)).write_text(report)
+    _ = (shard_dir / shard_log_name(number)).write_text(_log_of(number))
     summary = {"commit": commit, "elapsed_s": {"go": secs}, "runs": [{"binding": f"go-{number}"}]}
     _ = (shard_dir / "summary.json").write_text(json.dumps(summary))
 
@@ -364,22 +381,30 @@ def test_the_merge_gives_what_a_whole_sweep_of_the_same_mutants_gives(
     monkeypatch.setenv(GO_SHARDS_ENV, str(shards_dir))
     merged = mutation_run.run_go(artifacts)
     assert sha.asked == [mutation_run.REPO_ROOT]
-    assert merged.error is None
-    assert merged.binding == "go"
-    assert (merged.killed, merged.survived, merged.observed.timeouts) == (3, 2, 1)
-    assert merged.observed.generated == 7
-    # The merged figures open the log in gremlins' own words, the whole tail.
-    reread = mutation_run.parse_gremlins_summary(GremlinsLog(merged.raw_log), Prose("the merge"))
-    assert (reread.killed, reread.survived, reread.observed.generated) == (3, 2, 7)
-    whole = GremlinsLog(_SHARD_1 + _SHARD_2)
-    for verdict in ("LIVED", "NOT COVERED"):
-        assert mutation_run.go_mutant_rows(merged.raw_log, verdict) == mutation_run.go_mutant_rows(
-            whole, verdict
-        )
-    assert json.loads((artifacts / "go-shards.json").read_text()) == {"go-1": 11.5, "go-2": 12.25}
-    assert merged.raw_log.index("Killed: 3, Lived: 2, Not covered: 1") < merged.raw_log.index(
-        "Killed: 1, Lived: 1"
+    # Every shard's log follows the merge's own lines, in the shards' order.
+    log = (
+        f"=== merge of the Go shards under {shards_dir} ===\n"
+        + "go-1 swept in 11.5s\ngo-2 swept in 12.25s\n"
+        + "what shard 1 printed\nwhat shard 2 printed\n"
     )
+    assert merged == MutationReport(
+        "go",
+        "gremlins",
+        3,
+        2,
+        log,
+        observed=Observed(
+            timeouts=1,
+            generated=MutantCount(7),
+            not_covered=MutantCount(1),
+            mutated_files=frozenset(mutants_by_file((*_SHARD_1, *_SHARD_2))),
+        ),
+    )
+    whole = (*_SHARD_1, *_SHARD_2)
+    assert read_gremlins_report(artifacts / GO_REPORT) == whole
+    assert go_survivor_rows(artifacts) == survivor_rows(whole)
+    assert (artifacts / GO_RAW_LOG).read_text(encoding="utf-8") == log
+    assert json.loads((artifacts / "go-shards.json").read_text()) == {"go-1": 11.5, "go-2": 12.25}
 
 
 def test_the_merge_refuses_shards_of_another_commit(
@@ -401,23 +426,44 @@ def test_the_merge_refuses_shards_of_another_commit(
     assert f"the merge is at {_SHA}" in merged.error
 
 
-def test_the_merge_refuses_a_shard_whose_log_is_missing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("name_of", [shard_record_name, shard_report_name, shard_log_name])
+def test_the_merge_refuses_a_shard_that_left_a_file_out(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    name_of: Callable[[ShardNumber], ArtifactName],
 ) -> None:
-    """A shard its clock killed uploaded no log; the lane has no verdict without it."""
+    """A shard its clock killed uploaded no report; the lane has no verdict without each file."""
     shards_dir = tmp_path / "shards"
-    sha = _fixed_sha(monkeypatch)
+    _ = _fixed_sha(monkeypatch)
     for sweep in _sweeps():
         _write_shard(shards_dir, sweep, _SHA, WallSeconds(1.0))
-    (shards_dir / "mutation-go-2" / _SHA / shard_log_name(ShardNumber(2))).unlink()
+    name = name_of(ShardNumber(2))
+    (shards_dir / "mutation-go-2" / _SHA / name).unlink()
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    monkeypatch.setenv(GO_STAGE_ENV, GO_MERGE_STAGE)
+    monkeypatch.setenv(GO_SHARDS_ENV, str(shards_dir))
+    said = f"0 copies of {name} under {shards_dir}, wanted one"
+    log = f"=== merge of the Go shards under {shards_dir} ===\n{said}\n"
+    assert mutation_run.run_go(artifacts) == MutationReport("go", "gremlins", 0, 0, log, error=said)
+
+
+def test_the_merge_refuses_a_shard_whose_report_does_not_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The reader's own refusal, which names the shard's file, is the lane's."""
+    shards_dir = tmp_path / "shards"
+    _ = _fixed_sha(monkeypatch)
+    for sweep in _sweeps():
+        _write_shard(shards_dir, sweep, _SHA, WallSeconds(1.0))
+    report = shards_dir / "mutation-go-1" / _SHA / shard_report_name(ShardNumber(1))
+    _ = report.write_text('{"schema_version": 7}')
     artifacts = tmp_path / "artifacts"
     artifacts.mkdir()
     monkeypatch.setenv(GO_STAGE_ENV, GO_MERGE_STAGE)
     monkeypatch.setenv(GO_SHARDS_ENV, str(shards_dir))
     merged = mutation_run.run_go(artifacts)
-    assert sha.asked == [mutation_run.REPO_ROOT]
-    assert merged.error is not None
-    assert "0 copies of go-2.raw.txt" in merged.error
+    assert merged.error == "go-gremlins-1.json is of schema 7, and the lane reads 1"
 
 
 def test_a_shard_is_a_leg_the_drift_gate_does_not_judge() -> None:
@@ -444,63 +490,6 @@ def _sharded_repo(root: Path) -> Path:
     (root / "build").mkdir()
     _ = (root / "build" / "libaletheia-ffi.so").write_bytes(b"")
     return root.resolve()
-
-
-# One variable of a child's environment, by its name and by its value.
-_EnvName = NewType("_EnvName", str)
-_EnvValue = NewType("_EnvValue", str)
-
-
-@dataclass
-class _GremlinsCall:
-    """One run of gremlins: its words, the directory it ran in, and the configuration it read."""
-
-    words: list[CommandWord]
-    cwd: Path
-    config: Path
-    files: list[PackageFile]
-    goflags: mutation_run.GoFlags
-
-    @property
-    def dry(self) -> bool:
-        """Whether the run was the dry run that lists the mutants."""
-        return "--dry-run" in self.words
-
-
-@dataclass
-class _Gremlins:
-    """gremlins as the lane runs it, reading the one configuration file its command names.
-
-    A dry run lists one mutant per file the configuration does not hold out, a
-    sweep kills one per such file, and every call is recorded with the
-    configuration it ran under.
-    """
-
-    calls: list[_GremlinsCall] = field(default_factory=list[_GremlinsCall])
-
-    def __call__(
-        self, cmd: list[CommandWord], *, cwd: Path, env: Mapping[_EnvName, _EnvValue]
-    ) -> subprocess.CompletedProcess[GremlinsLog]:
-        """Record the call and answer with the lines gremlins prints for it."""
-        [named] = [Path(after) for before, after in pairwise(cmd) if before == "--config"]
-        config = cast("_Config", yaml.safe_load(named.read_text(encoding="utf-8")))
-        held = [re.compile(pattern) for pattern in config["unleash"]["exclude-files"]]
-        names = sorted(
-            PackageFile(path.name)
-            for path in (cwd / "aletheia").glob("*.go")
-            if not path.name.endswith("_test.go")
-            and not any(pattern.search(path.name) for pattern in held)
-        )
-        call = _GremlinsCall(cmd, cwd, named, names, mutation_run.GoFlags(env[_EnvName("GOFLAGS")]))
-        self.calls.append(call)
-        mark = "    RUNNABLE" if call.dry else "      KILLED"
-        lines = [f"{mark} CONDITIONALS_NEGATION at {name}:1:1\n" for name in names]
-        if call.dry:
-            lines.append(f"Runnable: {len(names)}, Not covered: 0\n")
-        else:
-            lines.append(f"Killed: {len(names)}, Lived: 0, Not covered: 0\n")
-            lines.append("Timed out: 0, Not viable: 0, Skipped: 0\n")
-        return subprocess.CompletedProcess(cmd, 0, GremlinsLog("".join(lines)), GremlinsLog(""))
 
 
 class _Listing(NamedTuple):
@@ -531,62 +520,84 @@ class _Listings:
 class _Lane:
     """What the Go lane's sweep reaches outside itself, each standing in-process."""
 
-    gremlins: _Gremlins
+    gremlins: Gremlins
     copies: ScratchCopies
     listings: _Listings
 
 
-# The gremlins the lane finds on the search path; the lane runs it through
-# ``run_streaming`` and ``run_capture``, which run ``_Gremlins`` in its place.
-_NEVER_RUN = ScriptSource("raise SystemExit('the stand-in never runs')")
-
-
 def _fake_lane(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Lane:
-    install_stand_in(tmp_path, monkeypatch, ToolName("gremlins"), _NEVER_RUN)
-    lane = _Lane(_Gremlins(), install_copies(monkeypatch, tmp_path / "copies"), _Listings())
-    monkeypatch.setattr("tools.mutation_go_cases.run_streaming", lane.gremlins)
-    monkeypatch.setattr(mutation_run, "run_capture", lane.gremlins)
+    lane = _Lane(
+        install_gremlins(monkeypatch),
+        install_copies(monkeypatch, tmp_path / "copies"),
+        _Listings(),
+    )
     monkeypatch.setattr("tools.mutation_go.git_ls_files", lane.listings)
     return lane
+
+
+def _run_shard_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[MutationReport, Path]:
+    """Run the lane as the first shard, and return its report and the directory it wrote to."""
+    monkeypatch.setattr(mutation_run, "REPO_ROOT", _sharded_repo(tmp_path / "repo"))
+    monkeypatch.setenv(GO_STAGE_ENV, "1")
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    return mutation_run.run_go(artifacts), artifacts
+
+
+# What the first shard of the planted package writes above its sweep's log.
+_SHARD_HEADER: Final = "=== Go shard 1 of 2: 1 files, 1 of 3 mutants ===\n  go/aletheia/a.go\n"
 
 
 def test_a_shard_sweeps_its_files_then_takes_the_census_of_the_whole_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The sweep runs under the shard's configuration first; the census comes after, whole.
-
-    A dry run ahead of the sweep would leave the package compiled for the
-    coverage run gremlins times every mutant by, so the census is taken
-    after, under the package's own configuration restored.
-    """
-    repo = _sharded_repo(tmp_path / "repo")
+    """The sweep runs under the shard's configuration; the census is the package's own, whole."""
     lane = _fake_lane(tmp_path, monkeypatch)
-    monkeypatch.setattr(mutation_run, "REPO_ROOT", repo)
-    monkeypatch.setenv(GO_STAGE_ENV, "1")
-    artifacts = tmp_path / "artifacts"
-    artifacts.mkdir()
-    report = mutation_run.run_go(artifacts)
-    assert report.error is None
-    assert report.binding == "go-1"
-    seen = lane.gremlins.calls
-    assert [call.dry for call in seen] == [False, True]
-    assert seen[0].files == ["a.go"]
-    assert seen[1].files == ["a.go", "b.go", "c.go"]
-    assert all("-count=1" in call.goflags.split() for call in seen)
-    record = json.loads((artifacts / shard_record_name(ShardNumber(1))).read_text())
+    report, artifacts = _run_shard_1(tmp_path, monkeypatch)
+    number = ShardNumber(1)
+    log = Prose(_SHARD_HEADER + "sweep of a.go\n")
+    assert report == one_killed(Binding("go-1"), log, RelPath("go/aletheia/a.go"))
+    assert (artifacts / shard_log_name(number)).read_text(encoding="utf-8") == log
+    sweep, dry = lane.gremlins.calls
+    assert list(sweep.sources) == ["a.go"]
+    assert list(dry.sources) == ["a.go", "b.go", "c.go"]
+    record = json.loads((artifacts / shard_record_name(number)).read_text())
     assert record["files"] == ["go/aletheia/a.go"]
     assert record["census"] == {"go/aletheia/a.go": 1, "go/aletheia/b.go": 1, "go/aletheia/c.go": 1}
-    assert (artifacts / shard_log_name(ShardNumber(1))).is_file()
-    assert lane.copies.asked == [repo]
+    assert lane.copies.asked == [mutation_run.REPO_ROOT]
     (copy,) = lane.copies.made
-    config = str(copy / GO_CONFIG)
-    assert [call.words[1:] for call in seen] == [
-        ["unleash", "--config", config, "./aletheia"],
-        ["unleash", "--config", config, "--dry-run", "./aletheia"],
+    command = [str(GREMLINS), "unleash", "--config", str(copy / GO_CONFIG), "--output"]
+    assert sweep.words == [*command, str(artifacts / shard_report_name(number)), "./aletheia"]
+    assert dry.words == [
+        *(*command, str(artifacts / shard_census_name(number)), "--dry-run", "./aletheia"),
     ]
-    assert [call.cwd for call in seen] == [copy / "go", copy / "go"]
+    assert [call.cwd for call in (sweep, dry)] == [copy / "go", copy / "go"]
+    assert dry.env == sweep.env
     assert lane.listings.asked == [_Listing(copy, (RelPath(GO_PACKAGE),))]
     assert not copy.exists()
+
+
+def test_a_shard_without_a_census_is_refused_with_its_log_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dry run that ended in an error leaves nothing to hold the shards to."""
+    lane = _fake_lane(tmp_path, monkeypatch)
+    lane.gremlins.failing = "dry run"
+    report, artifacts = _run_shard_1(tmp_path, monkeypatch)
+    log = Prose("sweep of a.go\n")
+    assert report == failed_census(Binding("go-1"), log, Prose("a.go, b.go, c.go"))
+    assert (artifacts / shard_log_name(ShardNumber(1))).read_text(encoding="utf-8") == log
+
+
+def test_a_shard_whose_sweep_failed_takes_no_census(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep's own error is the shard's, and no dry run follows it."""
+    lane = _fake_lane(tmp_path, monkeypatch)
+    lane.gremlins.failing = "sweep"
+    report, _artifacts = _run_shard_1(tmp_path, monkeypatch)
+    assert (report.binding, report.error) == ("go-1", "gremlins ended at exit 1")
+    assert [call.dry for call in lane.gremlins.calls] == [False]
 
 
 def test_two_stub_shards_merge_into_the_whole_package_s_verdict(

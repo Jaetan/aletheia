@@ -347,15 +347,15 @@ def test_a_misshapen_ledger_or_row_is_named() -> None:
             "go": {
                 "baseline": {
                     "unobserved_ledger": {"file": "go/aletheia/client.go"},
-                    "not_covered_ledger": ["return x + 1", {"file": "go/aletheia/client.go"}],
+                    "survivors_ledger": ["return x + 1", {"file": "go/aletheia/client.go"}],
                 }
             },
             "rust": "not a block",
         }
     ) == [
+        "[go/survivors_ledger] every row must be a mapping",
+        "[go/survivors_ledger] a row must carry a 'file' and a 'text'",
         "[go/unobserved_ledger] must be a list of rows",
-        "[go/not_covered_ledger] every row must be a mapping",
-        "[go/not_covered_ledger] a row must carry a 'file' and a 'text'",
     ]
 
 

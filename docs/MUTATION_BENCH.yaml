@@ -99,11 +99,12 @@ bindings:
     # AGENTS.md cat 14(g) names gomut, go-mutesting and mutate. This lane uses
     # gremlins instead: go-mutesting panics on the type internals of a current
     # Go, and the fork of it does not resolve a package of several files.
-    # gremlins carries the same mutation operators and runs on a current Go,
-    # which is what cat 14(g) asks the lane to do.
+    # gremlins has operators of its own for the same intent, and runs on a
+    # current Go.
     tool: gremlins
+    version: "0.10.0"
     install: |
-      go install github.com/go-gremlins/gremlins/cmd/gremlins@latest
+      go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.0
     hot_path:
       # The cat 14(g) Go list, at the paths those modules are at: the client
       # is client.go with its stream and enrichment parts, the protocol
@@ -111,10 +112,10 @@ bindings:
       # reply readers' shape checks in reply_shape.go and the 128-bit
       # magnitudes in uint128.go, the FFI is ffi.go with the rational layout
       # in wire_rational.go and the property check's entry in
-      # property_check.go, ffi.go and property_check.go each with the file
-      # that stands in for it without cgo, and the per-frame enrichment is
-      # enrich.go. gremlins sweeps the whole package all the same, the
-      # generated files held out, so this list selects nothing.
+      # property_check.go, and the per-frame enrichment is enrich.go. gremlins
+      # sweeps every file of the package that a cgo build compiles, the
+      # generated files held out, so this list selects nothing: the lane fails
+      # where one of its files holds no mutant.
       - go/aletheia/client.go
       - go/aletheia/client_stream.go
       - go/aletheia/client_enrich.go
@@ -125,10 +126,8 @@ bindings:
       - go/aletheia/reply_shape.go
       - go/aletheia/uint128.go
       - go/aletheia/ffi.go
-      - go/aletheia/ffi_nocgo.go
       - go/aletheia/wire_rational.go
       - go/aletheia/property_check.go
-      - go/aletheia/property_check_nocgo.go
       - go/aletheia/enrich.go
     config:
       # The runner names this file to gremlins. It holds the stringer outputs
@@ -140,13 +139,15 @@ bindings:
       ALETHEIA_MUTATION_SKIP_PYTHON=1 ALETHEIA_MUTATION_SKIP_CPP=1 \
         ALETHEIA_MUTATION_SKIP_RUST=1 python/.venv/bin/python -m tools.mutation_run
     report: |
-      # gremlins writes its summary to stdout, counting the mutants it killed,
-      # those that lived, those on a line no test reaches, those that timed
-      # out, and those not viable or skipped. The runner reads every count from
-      # it, once each mutant it planted in a function body has moved from
-      # not covered to the bucket its run gave (not_covered_ledger, below): a
-      # mutant on an uncovered line is neither killed nor lived, so the
-      # total below is killed plus lived, and generated is every bucket.
+      # gremlins writes a JSON report naming every mutant it made, with what
+      # became of it and, once its tests ran, the source line it rewrites, and
+      # the runner reads every count and every survivor from it. A mutant on a
+      # line no test reaches, one that timed out and one that does not compile
+      # is neither killed nor lived, so the total below is killed plus lived,
+      # and generated is every mutant. A mutant a //nomutant comment
+      # suppresses, one whose test run reached no verdict and one whose kill
+      # did not repeat are no figure here: the lane ends in an error naming
+      # each.
     baseline:
       # gremlins puts every mutant it generates in exactly one bucket, so the
       # counts below add up: generated is the whole set, a property of the
@@ -154,44 +155,37 @@ bindings:
       # gap rather than a survivor; total_mutants is killed plus lived, which
       # is what the runner records and what score_pct is taken from.
       #
-      # gremlins tests each mutant in a copy of go/ alone, under the system's
-      # temporary directory, where nothing else of the repository is. The
-      # package's tests read the documents, the corpus and the kernel's header
-      # from the repository and load the kernel, so the runner sweeps a
-      # scratch copy of the whole tree, names it to the tests as
-      # ALETHEIA_REPO_ROOT and the tree's built kernel as ALETHEIA_LIB, and
-      # skips the doc-example harness and the Example functions. Without the
-      # two variables the unmutated suite fails at its first test and every
-      # mutant reads as killed.
+      # The runner sweeps a scratch copy of the whole tree, where the package's
+      # tests read the documents, the corpus and the kernel's header, names the
+      # tree's built kernel to them as ALETHEIA_LIB, and skips the doc-example
+      # harness and the Example functions. Sources edited in the tree while it
+      # runs are not swept.
       #
-      # Each sweep's copy is a new directory, which the tests read through
-      # ALETHEIA_REPO_ROOT, so a warm cache still times one run of the suite,
-      # three to five seconds, and derives the per-mutant timeout from it. A
-      # sweep takes about three minutes on twenty CPUs. Sources edited while
-      # it runs are a mistake to avoid: coverage is gathered once at the
-      # start, and the mutants land at positions that have moved.
+      # Every mutant is put to the package's whole suite (test-selection, off in
+      # go/.gremlins.yaml), which stops at its first failure, and the workspace
+      # is off (GOWORK), without which gremlins sweeps one mutant at a time. On
+      # twenty CPUs a sweep takes about five minutes, and one mutant at a time
+      # about twenty-five.
       #
-      # So the numbers a later run is held to are survivors and not_covered,
-      # each a property of the source and its tests: the lane fails on more of
-      # either than recorded, and on a survivor or a not-covered mutant its
-      # ledger does not name. generated is the whole set the source yields,
-      # and the killed count what the recorded run produced.
+      # A later run is held to survivors, not_covered, total_mutants and
+      # generated: the lane fails on any other count of one of them, and on a
+      # survivor its ledger does not name.
       #
       # Every mutant gremlins makes is on code this package wrote, the
       # generated files being held out, and Go has no undefined behaviour to
       # crash on: a kill is a test failing, a panic the test reported
       # included. Two mutators reach one operator at one site, negating it
       # and moving its boundary, and the two are told apart by the same
-      # input a test uses to tell the original from either. The eleven
-      # mutators are the five gremlins turns on by default and the six
-      # go/.gremlins.yaml turns on, which gremlins ships off.
+      # input a test uses to tell the original from either. The mutators are
+      # those gremlins turns on by default and those go/.gremlins.yaml turns
+      # on, which gremlins ships off.
       survivors: 0
-      generated: 831
-      not_covered: 12
+      generated: 694
+      not_covered: 0
       timeouts: 0
-      total_mutants: 819
+      total_mutants: 694
       score_pct: 100.0
-      run_at: "2026-11-15"
+      run_at: "2026-12-22"
       # A mutant that times out is neither killed nor lived, and no verdict
       # may come from a clock: a survivor runs the whole suite, the slowest
       # run there is, so a cap it reached would hide it as a timeout. A mutant
@@ -204,82 +198,12 @@ bindings:
       # sweep in which it fired at all, as a disturbed run, rather than count
       # the mutant either way.
       timeout_ceiling: 0
-      # Every not-covered mutant, by mutator, repository-relative file, the
-      # text of its source line and how many share it, as the survivors are
-      # recorded for C++. The lane refuses one not named here at any count,
-      # and a row the sweep no longer produces as a stale record, until the
-      # change that reaches the line deletes its row.
-      #
-      # A row is a mutant outside every function body, and what is left is
-      # package-level constants. Go's cover profile marks the statements of
-      # function bodies, and neither a declaration at package level nor a
-      # function's signature is one, so no test executes these lines and none
-      # can; gremlins runs no test against a mutant on a line its profile
-      # never marks, so the mutants are counted here and never tried. The
-      # constants' values are held elsewhere: the limits by the parity test
-      # over the resource budgets, the two identifier maxima by the
-      # constructors' range tests, and the map-key flag by the lookups that
-      # tell a standard identifier from an extended one of the same value.
-      #
-      # A mutant inside a function body is never a row. gremlins reports some
-      # of them not covered and tries none: every mutant of a case clause's
-      # expression, since Go's cover tool opens the clause's block after its
-      # colon, and others besides. The runner plants each one after the
-      # sweep, of the package or of a shard (tools/mutation_go_cases.py):
-      # gremlins' token change at the column gremlins reports, made in the
-      # sweep's copy, the package's tests run under the sweep's variables,
-      # the file restored. The mutant is killed, lived or not viable as its
-      # run gives, timed out where go test's own deadline ended it, and a
-      # lived one is a survivor held as gremlins' are. Where the unmutated
-      # tests fail in the copy nothing is planted, and the mutants stay not
-      # covered, rows this ledger does not name.
-      not_covered_ledger:
-        - mutator: ARITHMETIC_BASE
-          file: go/aletheia/limits.go
-          text: MaxDBCTextBytes = 64 * 1024 * 1024
-          count: 2
-        - mutator: ARITHMETIC_BASE
-          file: go/aletheia/limits.go
-          text: MaxJSONBytes = 64 * 1024 * 1024
-          count: 2
-        - mutator: ARITHMETIC_BASE
-          file: go/aletheia/limits.go
-          text: MaxStringLengthCharacters = 64 * 1024
-          count: 1
-        - mutator: ARITHMETIC_BASE
-          file: go/aletheia/types.go
-          text: const MaxStandardID = 1<<11 - 1
-          count: 1
-        - mutator: INVERT_BITWISE
-          file: go/aletheia/types.go
-          text: const MaxStandardID = 1<<11 - 1
-          count: 1
-        - mutator: INVERT_NEGATIVES
-          file: go/aletheia/types.go
-          text: const MaxStandardID = 1<<11 - 1
-          count: 1
-        - mutator: ARITHMETIC_BASE
-          file: go/aletheia/types.go
-          text: const MaxExtendedID = 1<<29 - 1
-          count: 1
-        - mutator: INVERT_BITWISE
-          file: go/aletheia/types.go
-          text: const MaxExtendedID = 1<<29 - 1
-          count: 1
-        - mutator: INVERT_NEGATIVES
-          file: go/aletheia/types.go
-          text: const MaxExtendedID = 1<<29 - 1
-          count: 1
-        - mutator: INVERT_BITWISE
-          file: go/aletheia/dbc.go
-          text: const extendedIDFlag = 1 << 32 // bit 32 distinguishes extended from standard IDs in map keys
-          count: 1
       # Every survivor, by mutator, repository-relative file, the text of its
       # source line and how many share it, as the C++ and Rust survivors are
       # recorded. The lane refuses one not named here at any count, and a
       # row the sweep no longer produces as a stale record, until the change
-      # that kills the survivor deletes its row. None is named: every mutant a test
-      # can reach is killed by one.
+      # that kills the survivor deletes its row. None is named: every mutant a
+      # test can reach is killed by one.
       survivors_ledger: []
 
   cpp:

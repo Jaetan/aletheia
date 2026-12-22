@@ -4,8 +4,8 @@
 
 The mutation lane runs the suite from mutmut's copy under ``python/mutants/``,
 where a test file's own ancestors stop one level short of the root, so the
-lane names the root in ``ALETHEIA_REPO_ROOT``, as the Go lane and the C++
-tests' environment name it; anywhere else it is two levels above ``tests/``.
+lane names the root in ``ALETHEIA_REPO_ROOT``, as the C++ tests' environment
+names it; anywhere else it is two levels above ``tests/``.
 """
 
 from __future__ import annotations

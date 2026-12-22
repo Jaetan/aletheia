@@ -281,10 +281,11 @@ full procedure including baseline-management; quick install:
 # Python: mutmut (~250 KB, pip-installable into the venv)
 cd python && .venv/bin/pip install -e '.[mutation]'
 
-# Go: gremlins (Go module installed via `go install`; lands in ~/go/bin)
+# Go: gremlins at the version docs/MUTATION_BENCH.yaml pins; the runner refuses
+# any other (a Go module; lands in ~/go/bin).
 # AGENTS.md names go-mutesting; gremlins substitutes for the same intent
 # because zimmski's repo is unmaintained since 2021 (panics on Go 1.26).
-go install github.com/go-gremlins/gremlins/cmd/gremlins@latest
+go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.0
 
 # C++: Mull 0.34.1 built from source against system LLVM-23 by
 # tools/build_mull.sh (no prebuilt deb ships past LLVM 15, and Mull itself

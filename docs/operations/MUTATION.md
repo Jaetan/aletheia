@@ -12,8 +12,8 @@ protocol.
 A finding survives a mutation when the test suite still passes after the
 mutation operator transforms operational code (e.g. flips `<` to `<=`).
 AGENTS.md cat 14(g): **"an unjustified survivor is a test gap"**.  The
-mutation lane is a per-PR signal, not per-commit (cost is high: 30 min to
-2 hours per binding).
+mutation lane is a per-PR signal, not per-commit (cost is high: a sweep runs a
+binding's suite once per mutant).
 
 ## Architecture
 
@@ -72,14 +72,14 @@ partition gives it, cut on their sizes in the tree, reports as the binding
 dry-run census of the whole package, and the merge
 (`ALETHEIA_MUTATION_GO_STAGE=merge`, the directory in
 `ALETHEIA_MUTATION_GO_SHARDS`) holds the shards to it file by file before
-the Go survivors meet the baseline and the ledgers.  The census is taken
-after the sweep because a dry run before it leaves the package compiled for
-the coverage run gremlins sets every mutant's time limit from, and every
-`go test` of the sweep runs with `-count=1` so no run of it is served from
-the test cache (`tools/mutation_go.py`).  The Python lane is two shards and
-the same merge: every shard (`ALETHEIA_MUTATION_PYTHON_STAGE=1` or `2`) makes
-every mutant and runs mutmut's whole-suite runs, then tests the mutants the
-witness deals it from the sorted names (`tools/mutation_witness.py
+the Go survivors meet the baseline and the ledger (`tools/mutation_go.py`).
+A whole Go sweep, which a local run makes, takes the same census after it and is
+held to it here: the census runs the unmutated tests once more, so tests that
+broke under a sweep are an error and never a sweep full of kills.
+The Python lane is two shards and the same merge: every shard
+(`ALETHEIA_MUTATION_PYTHON_STAGE=1` or `2`) makes every mutant and runs
+mutmut's whole-suite runs, then tests the mutants the witness deals it from
+the sorted names (`tools/mutation_witness.py
 --shard`), reports as the binding `python-1` or `python-2` and judges no
 survivor; it records the census it read and the mutants it judged, and the
 merge (`ALETHEIA_MUTATION_PYTHON_STAGE=merge`, the directory in
@@ -109,7 +109,7 @@ What fails the lane:
   `docs/MUTATION_BENCH.yaml` records is held equal to the run: the survivor
   count, `total_mutants` (the mutants the tool judged), `generated` where the
   tool puts mutants in buckets beyond killed, survived and timed out
-  (gremlins' not covered, not viable and skipped, cargo-mutants' unviable),
+  (gremlins' not covered and not viable, cargo-mutants' unviable),
   the not-covered count, the C++ kill routes, and every ledger row.  A run
   worse than the record, a new survivor or an unrecorded row, is a
   `regression`; a run better than it, a survivor gone, a recorded row the run
@@ -118,9 +118,10 @@ What fails the lane:
   the record never names a figure no run gives.  Either exits 1 with a JSON
   report naming what differs.
 - **Hot path**: every file a binding's `hot_path` names must hold a mutant in
-  the run, where the lane reports the files it mutated (C++).  A listed file
-  no mutant reaches, because no suite the mutation build links reaches it or
-  the tool drops its mutants, is surface the lane does not have, a regression.
+  the run, where the lane reports the files it mutated (C++ and Go).  A listed
+  file no mutant reaches, because no suite the mutation build links reaches it
+  or the tool drops its mutants, is surface the lane does not have, a
+  regression.
 - **Timeout ceiling**: a mutant the tool could not finish testing is
   neither killed nor survived, so a sweep whose timeouts hide survivors
   reports fewer of them than the tree has.  Where a binding's baseline
@@ -182,30 +183,18 @@ What fails the lane:
   ones no test observes by behaviour: what each changes, a guard for most of them and the
   value an index is computed from for the rest, leads straight to an operation
   the language does not define.
-- **The not-covered ledger (Go, gated)**: gremlins puts a mutant on a line no
+- **The not-covered count (Go, gated)**: gremlins puts a mutant on a line no
   test executes in a bucket of its own, neither killed nor lived, and the Go
-  baseline records the count as `not_covered` and each such mutant as a row of
-  `not_covered_ledger`, by mutator, repository-relative file, source-line text
-  and the count sharing the line. The lane fails on more of them than the
-  record and on a row the ledger does not name, at any count, since either is
-  a line that lost its test; fewer of them, or a row the sweep no longer
-  produces, is a stale record, and fails until the change lowers it. What the
-  ledger names lies outside every function body: package-level constants,
-  whose declarations Go's cover profile does not mark as statements; no test
-  executes them, so gremlins never tries their mutants, and each constant's
-  value is held by a test that reads it or feeds it to the kernel's own
-  refusal at the bound. A mutant inside a function body is no row: gremlins
-  reports some of them not covered, every mutant of a case clause's
-  expression among them, since Go's cover tool opens the clause's block after
-  its colon, and the runner plants each one after the sweep, of the package
-  or of a shard (`tools/mutation_go_cases.py`). It makes gremlins' token
-  change at the column gremlins reports in the sweep's copy, runs the
-  package's tests under the sweep's variables, restores the file, and counts
-  the mutant killed, lived or not viable as the run gives, a lived one a
-  survivor held as gremlins' are; where the unmutated tests fail in the copy
-  it plants nothing, and the mutants stay not covered, rows the ledger does
-  not name. The coverage lane
-  ([COVERAGE.md](COVERAGE.md)) is the same gap seen from the suite's side.
+  baseline records the count as `not_covered`.  The lane fails on more of them,
+  since that is a line that lost its test, and on fewer, until the change that
+  wrote the test lowers the record.  gremlins' report among the lane's
+  artifacts (`go-gremlins.json`, a shard's `go-gremlins-<n>.json`) names each
+  one.  The coverage lane ([COVERAGE.md](COVERAGE.md)) is the same gap seen
+  from the suite's side.
+- **Mutants without a verdict (Go, gated)**: a mutant a `//nomutant` comment
+  suppresses, one whose test run reached no verdict, on a signal among others,
+  and a kill that did not repeat end the lane in an error that names each,
+  whatever the record says.  No comment closes a survivor.
 - **The unobserved ledger (C++, gated)**: those kills are recorded in the C++
   baseline as `unobserved_ledger`, a row per mutator, repository-relative file,
   source-line text, route and refused invariant, with the count of mutants
@@ -240,7 +229,7 @@ independently.
 | Binding | Tool | What it mutates (each binding's `hot_path` in `docs/MUTATION_BENCH.yaml`) |
 |---|---|---|
 | Python | `mutmut`, pinned in `docs/MUTATION_BENCH.yaml` | the files `[tool.mutmut] source_paths` names in `python/pyproject.toml`, the `hot_path`, which `tools/check_mutation_setup.py` holds to that list both ways |
-| Go | `gremlins` | the whole `go/aletheia` package, less the stringer outputs `go/.gremlins.yaml` holds out; the `hot_path` names the files cat 14(g) describes and selects nothing |
+| Go | `gremlins`, pinned in `docs/MUTATION_BENCH.yaml` | every file of the `go/aletheia` package a cgo build compiles, less the stringer outputs `go/.gremlins.yaml` holds out; the `hot_path` names the files cat 14(g) describes, and every file it names must hold a mutant |
 | Rust | `cargo-mutants`, pinned in `docs/MUTATION_BENCH.yaml` | the files `rust/.cargo/mutants.toml` names, which the tool reads from the crate, the `hot_path`, which `tools/check_mutation_setup.py` holds to that list both ways; swept in scratch copies of the whole tree, because the suite includes the DBC corpus and the parity snapshots from above the crate at compile time |
 | C++ | `Mull` 0.34.1 (LLVM 23, from source) | whatever the library and the test binary compile, less the held-out paths `cpp/mull.yml` names (vendored, system, `cpp/tests` and the test double under `cpp/src/detail`); every file the `hot_path` names must hold a mutant; the mutator set (`cxx_default`, the decrement, assignment, bitwise and negation groups, and the four call mutators) and what each class of mutant stands for are `cpp/mull.yml`; the build records each unit's command line so that Mull's junk detector can re-parse it, without which it drops every mutant of a unit it cannot parse |
 
@@ -248,7 +237,8 @@ Go's tool is **`gremlins`** (`github.com/go-gremlins/gremlins`):
 zimmski/go-mutesting (last commit 2021) panics in a current Go's `go/types`
 internals, and avito-tech/go-mutesting does not resolve a package of several
 files.  `go/.gremlins.yaml` turns on the mutators gremlins ships off beside
-its defaults; `docs/MUTATION_BENCH.yaml` records the substitution.
+its defaults, and turns its test selection off, so every mutant is put to the
+package's whole suite; `docs/MUTATION_BENCH.yaml` records the substitution.
 
 ## Installation
 
@@ -292,23 +282,25 @@ fails there, naming it, before a sweep relies on it.
 ### Go: `gremlins`
 
 ~~~bash
-go install github.com/go-gremlins/gremlins/cmd/gremlins@latest
+go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.0
 which gremlins    # expect: ~/go/bin/gremlins
 ~~~
 
-`~/go/bin` should already be in `$PATH`; verify with `echo $PATH`.
+`~/go/bin` should already be in `$PATH`; verify with `echo $PATH`.  The runner
+refuses a gremlins of any other release than the one
+`docs/MUTATION_BENCH.yaml` pins.  It reads the release Go recorded in the
+binary (`go version -m`), since `gremlins --version` prints `dev` for a binary
+`go install` built.
 
 The lane's gremlins reads no configuration but `go/.gremlins.yaml`.  The lane
 names the file by `--config`, so a `.gremlins.yaml` under `/etc/gremlins`, the
 XDG config home or `~/.gremlins`, any of which gremlins would otherwise read in
 its place, is never read, and it starts gremlins with every `GREMLINS_`
-variable removed from its environment: gremlins reads such a variable ahead of
-the file, and any non-empty value of a mutator's `ENABLED` key, `true`
-included, turns that kind off (`tools/mutation_go.py`).  Named, a file
-gremlins' reader refuses stops gremlins before it sweeps.
+variable removed from its environment, since gremlins reads such a variable
+ahead of the file (`tools/mutation_go.py`).
 
 (Per the table above, `gremlins` substitutes for the AGENTS.md-named
-`go-mutesting`; both reach the same operator set.)
+`go-mutesting`, with operators of its own for the same intent.)
 
 ### Rust: `cargo-mutants`
 
@@ -508,8 +500,8 @@ cd python && ALETHEIA_LIB=$PWD/../build/libaletheia-ffi.so .venv/bin/mutmut run
 .venv/bin/mutmut results
 
 # Go (needs build/libaletheia-ffi.so).  The lane's own tool, which sweeps a
-# scratch copy of the tree, names it to the tests as ALETHEIA_REPO_ROOT and the
-# built kernel as ALETHEIA_LIB, and skips the doc-example harness and the Examples.
+# scratch copy of the tree, names the built kernel to the tests as ALETHEIA_LIB,
+# and skips the doc-example harness and the Examples.
 ALETHEIA_MUTATION_SKIP_PYTHON=1 ALETHEIA_MUTATION_SKIP_CPP=1 ALETHEIA_MUTATION_SKIP_RUST=1 \
   python/.venv/bin/python -m tools.mutation_run
 

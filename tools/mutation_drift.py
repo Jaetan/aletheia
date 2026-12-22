@@ -83,7 +83,6 @@ def drift_for(
     bindings: dict[str, BindingSpec],
     survivor_rows: dict[SurvivorKey, int] | None = None,
     unobserved_rows: dict[UnobservedKey, int] | None = None,
-    not_covered_rows: dict[SurvivorKey, int] | None = None,
 ) -> DriftEntry:
     """Compute one binding's drift verdict against its YAML baseline.
 
@@ -96,12 +95,12 @@ def drift_for(
     are the kills no test observes by behaviour, held to an
     ``unobserved_ledger``: a line whose mutation runs into an operation the
     language does not define, with no test saying so, is a gap somebody has
-    to look at rather than a number to carry.  ``not_covered_rows`` are the
-    mutants on lines no test executes, held to a ``not_covered`` count and a
-    ``not_covered_ledger``.  The report's own counts are held too: the
-    mutants judged, every mutant the tool made, the C++ census by kill route,
-    and the files it made a mutant in, which must hold every file of the
-    binding's ``hot_path``.  Where the tool makes no such observation it is
+    to look at rather than a number to carry.  The report's own counts are
+    held too: the mutants judged, every mutant the tool made, those on lines
+    no test executes, the C++ census by kill route, and the files it made a
+    mutant in, which must hold every file of the binding's ``hot_path``.  A
+    generated or a not-covered count the record holds and the run does not
+    report is off the record; any other observation the tool does not make is
     ``None`` and holds nothing.
     """
     spec = bindings.get(rep.binding, {})
@@ -123,7 +122,7 @@ def drift_for(
     _judge_counts(entry, spec_baseline, rep)
     _judge_routes(entry, spec_baseline, rep.observed.routes)
     _judge_hot_path(entry, spec.get("hot_path", []), rep.observed.mutated_files)
-    _judge_not_covered(entry, spec_baseline, not_covered_rows)
+    _judge_not_covered(entry, spec_baseline, rep.observed.not_covered)
     _judge_unobserved(entry, spec_baseline, unobserved_rows)
     # A survivor the ledger does not name is a regression even at an unchanged
     # count; a recorded row the run no longer leaves alive is a stale record,
@@ -231,38 +230,22 @@ def _judge_hot_path(
 
 
 def _judge_not_covered(
-    entry: DriftEntry,
-    spec_baseline: Baseline,
-    not_covered_rows: dict[SurvivorKey, int] | None,
+    entry: DriftEntry, spec_baseline: Baseline, observed: MutantCount | None
 ) -> None:
-    """Hold the run's not-covered mutants to the record, by count and by row.
+    """Hold the count of the run's not-covered mutants to the record.
 
-    The count is the rows' sum, one per mutant the tool named.  More of them
-    than recorded is a line that lost its test, and so is a row the ledger
-    does not name, at any count: a regression.  Fewer, or a recorded row the
-    run no longer produces, is a line that gained a test, which lowers the
-    record in the change that wrote the test.
+    More of them than recorded is a line that lost its test, and fewer is one
+    that gained a test, which lowers the record in the change that wrote it.
+    A run that reports no such count where the record holds one is off the
+    record too.
     """
-    recorded_count = spec_baseline.get("not_covered")
-    if recorded_count is not None and not_covered_rows is not None:
-        observed_count = sum(not_covered_rows.values())
-        entry["observed_not_covered"] = observed_count
-        entry["baseline_not_covered"] = recorded_count
-        if observed_count != recorded_count:
-            _fail(entry, "regression" if observed_count > recorded_count else "stale")
-    ledger = spec_baseline.get("not_covered_ledger")
-    if ledger is None or not_covered_rows is None:
+    recorded = spec_baseline.get("not_covered")
+    if recorded is None:
         return
-    recorded = collections.Counter(ledger_to_rows(ledger))
-    observed = collections.Counter(not_covered_rows)
-    stale = rows_to_ledger(dict(recorded - observed))
-    unrecorded = rows_to_ledger(dict(observed - recorded))
-    if stale:
-        entry["stale_not_covered_ledger"] = stale
-        _fail(entry, "stale")
-    if unrecorded:
-        entry["unrecorded_not_covered"] = unrecorded
-        _fail(entry, "regression")
+    entry["observed_not_covered"] = observed
+    entry["baseline_not_covered"] = recorded
+    if observed != recorded:
+        _fail(entry, "regression" if observed is not None and observed > recorded else "stale")
 
 
 def _judge_unobserved(
