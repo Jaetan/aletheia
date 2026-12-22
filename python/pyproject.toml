@@ -112,7 +112,7 @@ dev = [
     # subscript, and pylint 4.2 refuses a bytes default of ``os.environb.get``.
     # Both are correct code.  Their pins move to a release that reads it so.
     "pylint==4.1.5",
-    "astroid==4.3.4",
+    "astroid==4.4.1",
     "basedpyright==1.40.2",
     "ruff==0.17.8",
     # AGENTS.md Python cat 25 long-run sub-check — psutil drives
