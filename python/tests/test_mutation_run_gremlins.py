@@ -1,219 +1,220 @@
 # SPDX-FileCopyrightText: 2025 Nicolas Pelletier
 # SPDX-License-Identifier: BSD-2-Clause
-"""Tests for the Go lane's reading of gremlins and the not-covered gate.
+"""Tests for the Go lane's run of gremlins, and for the gate over what it reports.
 
-gremlins puts every mutant in one bucket, and the ones on lines no test
-executes are a coverage gap the lane records rather than a survivor it
-refuses.  What is held here: the summary is read whole, the not-covered
-mutants are keyed on their source lines, and the verdict refuses a run with
-more of them than the record or with one the ledger does not name, and a
-record the run has outgrown: fewer of them, or a recorded row the run no
-longer produces.  And the
-sweep itself: gremlins runs in a copy of the tree as it stands, handed the
-copy as the repository, the tree's own kernel, the copy's configuration file
-by name and none of the caller's gremlins settings, and the doc-example harness
-and the Example functions skipped.
+The sweep runs in a copy of the tree as it stands, handed the tree's own
+kernel, the copy's configuration file by name, a report to write and none of
+the caller's gremlins settings, with the workspace off and the doc-example
+harness and the Example functions skipped.  A dry run after it, which runs the
+unmutated tests once more, takes the census the sweep is held to.  The lane
+runs the release of gremlins the record pins and no other.  A run that ends in
+an error, leaves no report, is off its census or leaves a mutant no figure of
+the record counts is a refusal that says so, its log kept.  The verdict refuses
+a run with more not-covered mutants than the record, one without a mutant in a
+file the ``hot_path`` names, and a record the run has outgrown with fewer.
 """
 
 from __future__ import annotations
 
-import subprocess
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, cast
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
 
 import pytest
+from _gremlins import (
+    GREMLINS,
+    Gremlins,
+    built_from,
+    failed_census,
+    install_gremlins,
+    one_killed,
+)
 from _scratch_copies import install as install_copies
-from _stand_in import ScriptSource, ToolName, install_stand_in
 
 from tools import mutation_run
-from tools._common import EnvName, EnvValue
-from tools.mutation_drift import rows_to_ledger
-from tools.mutation_go import GO_CONFIG, GremlinsLog, without_gremlins_settings
+from tools._common import EnvName, EnvValue, RelPath
+from tools.mutation_go import (
+    GO_CENSUS,
+    GO_CONFIG,
+    GO_LANE,
+    GO_RAW_LOG,
+    GO_REPORT,
+    GO_STAGE_ENV,
+    BuildInfo,
+    GremlinsLog,
+    GremlinsVersion,
+    ShortSha,
+    check_gremlins,
+    go_survivor_rows,
+    gremlins_version,
+    held_to_census,
+    pinned_gremlins,
+    sweep_report,
+    without_gremlins_settings,
+)
+from tools.mutation_go_report import (
+    GoMutant,
+    GoMutants,
+    GremlinsStatus,
+    LineNumber,
+    MutatorName,
+    PackageFile,
+    SourceLine,
+    spell_gremlins_report,
+)
 from tools.mutation_report import MutantCount, MutationReport, Observed, load_spec
 
 from aletheia.common_types import Prose
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from _gremlins import Program
 
-    from _processes import CommandWord
+    from tools.mutation_report import Baseline, BindingSpec, DriftStatus, LedgerRow, Spec
 
-    from tools.mutation_report import BindingSpec, DriftStatus
-
-_SUMMARY = """\
-      NOT COVERED ARITHMETIC_BASE at limits.go:3:23
-      NOT COVERED ARITHMETIC_BASE at limits.go:3:30
-      NOT COVERED CONDITIONALS_NEGATION at renderer.go:2:16
-      KILLED CONDITIONALS_NEGATION at yaml.go:313:9
-       LIVED CONDITIONALS_BOUNDARY at renderer.go:2:16
-
-Mutation testing completed in 2 minutes 11 seconds
-Killed: 721, Lived: 1, Not covered: 3
-Timed out: 2, Not viable: 0, Skipped: 0
-Test efficacy: 100.00%
-Mutator coverage: 94.87%
-"""
+_LOG: Final = GremlinsLog("what gremlins printed\n")
+_CLIENT: Final = PackageFile("client.go")
+_CLIENT_PATH: Final = RelPath("go/aletheia/client.go")
 
 
-def _tree(tmp_path: Path) -> Path:
-    package = tmp_path / "go" / "aletheia"
-    package.mkdir(parents=True)
-    _ = (package / "limits.go").write_text(
-        "package aletheia\n\n\tMaxJSONBytes = 64 * 1024 * 1024\n"
+def _mutants(status: GremlinsStatus, count: MutantCount, file: PackageFile = _CLIENT) -> GoMutants:
+    """Build that many mutants of ``file`` with one status, each on a line of its own."""
+    return tuple(
+        GoMutant(
+            file,
+            LineNumber(line),
+            MutatorName("INVERT_LOGICAL"),
+            status,
+            SourceLine("\tif a && b {"),
+        )
+        for line in range(1, count + 1)
     )
-    _ = (package / "renderer.go").write_text('package aletheia\n\tif registered != "" {\n')
-    return tmp_path
 
 
-def _spec(**baseline: object) -> dict[str, BindingSpec]:
-    return {"go": cast("BindingSpec", {"baseline": {"survivors": 0, **baseline}})}
+# A sweep with a different number of mutants of each status its tests can give.
+_JUDGED: Final[GoMutants] = (
+    *_mutants("KILLED", MutantCount(7)),
+    *_mutants("LIVED", MutantCount(1)),
+    *_mutants("NOT COVERED", MutantCount(3)),
+    *_mutants("TIMED OUT", MutantCount(2)),
+    *_mutants("RUN TIMED OUT", MutantCount(4)),
+    *_mutants("NOT VIABLE", MutantCount(5)),
+)
 
 
-def _report() -> MutationReport:
-    return MutationReport("go", "gremlins", 721, 0, _SUMMARY, observed=Observed(timeouts=2))
+def _spec(baseline: Baseline) -> dict[str, BindingSpec]:
+    return {"go": {"baseline": {"survivors": 0, **baseline}}}
 
 
-def _rows(count: int) -> dict[mutation_run.SurvivorKey, int]:
-    return {("ARITHMETIC_BASE", "go/aletheia/limits.go", f"line {i}"): 1 for i in range(count)}
+def _report(
+    *, not_covered: MutantCount | None = None, timeouts: MutantCount | None = None
+) -> MutationReport:
+    """Build a run without a survivor, with that many mutants not covered and timed out."""
+    observed = Observed(timeouts=timeouts, not_covered=not_covered)
+    return MutationReport("go", "gremlins", 721, 0, "", observed=observed)
 
 
-def test_the_summary_is_read_whole(tmp_path: Path) -> None:
-    """Killed, lived and timed out are read from the tail; not covered from the mutant lines.
-
-    Every mutant gremlins made is the sum of its six buckets, the not viable and
-    the skipped included, which no other count reads.
-    """
-    rep = mutation_run.parse_gremlins_summary(GremlinsLog(_SUMMARY), Prose("here"))
-    assert (rep.killed, rep.survived, rep.observed.timeouts) == (721, 1, 2)
-    assert rep.observed.generated == 721 + 1 + 3 + 2
-    odd = _SUMMARY.replace("Not viable: 0, Skipped: 0", "Not viable: 4, Skipped: 5")
-    reread = mutation_run.parse_gremlins_summary(GremlinsLog(odd), Prose("here"))
-    assert reread.observed.generated == 736
-    assert sum(mutation_run.go_mutant_rows(_SUMMARY, "NOT COVERED", _tree(tmp_path)).values()) == 3
-
-
-def test_not_covered_mutants_are_keyed_on_their_source_lines(tmp_path: Path) -> None:
-    """A position becomes the text of the line it names, read from the tree."""
-    rows = mutation_run.go_mutant_rows(_SUMMARY, "NOT COVERED", _tree(tmp_path))
-    assert rows == {
-        ("ARITHMETIC_BASE", "go/aletheia/limits.go", "MaxJSONBytes = 64 * 1024 * 1024"): 2,
-        ("CONDITIONALS_NEGATION", "go/aletheia/renderer.go", 'if registered != "" {'): 1,
-    }
+def test_a_sweep_is_reported_by_what_became_of_its_mutants() -> None:
+    """Killed and lived are the lane's counts, both ways to time out are one, and all is made."""
+    other = _mutants("KILLED", MutantCount(1), PackageFile("yaml.go"))
+    assert sweep_report((*_JUDGED, *other), _LOG) == MutationReport(
+        "go",
+        "gremlins",
+        8,
+        1,
+        _LOG,
+        observed=Observed(
+            timeouts=6,
+            generated=MutantCount(23),
+            not_covered=MutantCount(3),
+            mutated_files=frozenset({_CLIENT_PATH, RelPath("go/aletheia/yaml.go")}),
+        ),
+    )
 
 
-def test_survivors_are_keyed_on_their_source_lines_apart_from_the_uncovered(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("mutants", "said"),
+    [
+        (Prose("the report does not read"), Prose("the report does not read")),
+        ((), Prose("gremlins made no mutant")),
+        *(
+            (
+                (*_JUDGED, *_mutants(status, MutantCount(1))),
+                Prose(f"gremlins gave no verdict on {status} INVERT_LOGICAL at client.go:1"),
+            )
+            for status in ("SKIPPED", "ERRORED", "FLAKY", "RUNNABLE")
+        ),
+    ],
+    ids=["unread", "no-mutant", "skipped", "errored", "flaky", "runnable"],
+)
+def test_a_sweep_without_a_verdict_is_refused_with_why(
+    mutants: GoMutants | Prose, said: Prose
 ) -> None:
-    """A LIVED line is a survivor row; a not-covered line on the same source is not one."""
-    rows = mutation_run.go_mutant_rows(_SUMMARY, "LIVED", _tree(tmp_path))
-    assert rows == {
-        ("CONDITIONALS_BOUNDARY", "go/aletheia/renderer.go", 'if registered != "" {'): 1
-    }
+    """A report that does not read, an empty sweep and an unjudged mutant give no count."""
+    assert sweep_report(mutants, _LOG) == MutationReport("go", "gremlins", 0, 0, _LOG, error=said)
 
 
-def test_a_position_the_tree_cannot_name_keeps_the_position(tmp_path: Path) -> None:
-    """A missing file or a line past the end still yields a row, one no ledger names."""
-    rows = mutation_run.go_mutant_rows(
-        "NOT COVERED X at gone.go:4:1\nNOT COVERED Y at limits.go:99:1\n",
-        "NOT COVERED",
-        _tree(tmp_path),
+@pytest.mark.parametrize(
+    ("observed", "status"),
+    [
+        (MutantCount(4), "regression"),
+        (MutantCount(3), "ok"),
+        (MutantCount(2), "stale"),
+        (None, "stale"),
+    ],
+)
+def test_the_not_covered_count_is_held_both_ways(
+    observed: MutantCount | None, status: DriftStatus
+) -> None:
+    """More of them is a line that lost its test; fewer, or no count, is a stale record."""
+    entry = mutation_run.drift_for(
+        _report(not_covered=observed), _spec({"not_covered": MutantCount(3)})
     )
-    assert rows == {
-        ("X", "go/aletheia/gone.go", "line 4"): 1,
-        ("Y", "go/aletheia/limits.go", "line 99"): 1,
+    assert entry == {
+        "status": status,
+        "observed_survivors": 0,
+        "baseline_survivors": 0,
+        "observed_not_covered": observed,
+        "baseline_not_covered": 3,
     }
-
-
-def test_more_not_covered_than_recorded_is_a_regression() -> None:
-    """A line that lost its test raises the count past the record."""
-    entry = mutation_run.drift_for(_report(), _spec(not_covered=3), not_covered_rows=_rows(4))
-    assert entry["status"] == "regression"
-    assert (entry.get("observed_not_covered"), entry.get("baseline_not_covered")) == (4, 3)
-    entry = mutation_run.drift_for(_report(), _spec(not_covered=3), not_covered_rows=_rows(3))
-    assert entry["status"] == "ok"
-
-
-def test_fewer_not_covered_than_recorded_is_a_stale_record() -> None:
-    """A line that gained a test lowers the record in the change that wrote the test."""
-    entry = mutation_run.drift_for(_report(), _spec(not_covered=3), not_covered_rows=_rows(2))
-    assert entry["status"] == "stale"
-    assert (entry.get("observed_not_covered"), entry.get("baseline_not_covered")) == (2, 3)
 
 
 def test_a_record_without_the_count_holds_nothing() -> None:
-    """A record that carries no count, or a tool that reports no rows, is not held."""
-    assert mutation_run.drift_for(_report(), _spec(), not_covered_rows=_rows(9))["status"] == "ok"
-    assert mutation_run.drift_for(_report(), _spec(not_covered=0))["status"] == "ok"
-
-
-def test_a_not_covered_row_the_ledger_does_not_name_fails(tmp_path: Path) -> None:
-    """At an unchanged count, a mutant traded for another is still a lost test."""
-    rows = mutation_run.go_mutant_rows(_SUMMARY, "NOT COVERED", _tree(tmp_path))
-    ledger = [
-        {
-            "mutator": "ARITHMETIC_BASE",
-            "file": "go/aletheia/limits.go",
-            "text": "MaxJSONBytes = 64 * 1024 * 1024",
-            "count": 2,
-        },
-        {
-            "mutator": "CONDITIONALS_NEGATION",
-            "file": "go/aletheia/other.go",
-            "text": "if x {",
-            "count": 1,
-        },
-    ]
-    entry = mutation_run.drift_for(
-        _report(), _spec(not_covered=3, not_covered_ledger=ledger), not_covered_rows=rows
-    )
-    assert entry["status"] == "regression"
-    assert entry.get("unrecorded_not_covered") == [
-        {
-            "mutator": "CONDITIONALS_NEGATION",
-            "file": "go/aletheia/renderer.go",
-            "text": 'if registered != "" {',
-            "count": 1,
-        }
-    ]
-    assert entry.get("stale_not_covered_ledger") == [ledger[1]]
-
-
-def test_a_recorded_row_the_run_no_longer_produces_is_a_stale_record(tmp_path: Path) -> None:
-    """A line that gained a test fails the lane until the change deletes its row."""
-    rows = mutation_run.go_mutant_rows(_SUMMARY, "NOT COVERED", _tree(tmp_path))
-    ledger = [
-        *rows_to_ledger(rows),
-        {"mutator": "Z", "file": "go/aletheia/limits.go", "text": "gone", "count": 1},
-    ]
-    entry = mutation_run.drift_for(
-        _report(), _spec(not_covered=3, not_covered_ledger=ledger), not_covered_rows=rows
-    )
-    assert entry["status"] == "stale"
-    assert entry.get("stale_not_covered_ledger") == [ledger[-1]]
-    assert "unrecorded_not_covered" not in entry
+    """A record that carries no count does not judge the run's."""
+    entry = mutation_run.drift_for(_report(not_covered=MutantCount(9)), _spec({}))
+    assert entry == {"status": "ok", "observed_survivors": 0, "baseline_survivors": 0}
 
 
 def test_the_timeout_ceiling_is_read_before_the_count() -> None:
     """A run that timed out on nearly everything is refused whatever else it reports."""
-    rep = MutationReport("go", "gremlins", 25, 0, "", observed=Observed(timeouts=632))
+    rep = _report(not_covered=MutantCount(0), timeouts=MutantCount(632))
     entry = mutation_run.drift_for(
-        rep, _spec(timeout_ceiling=50, not_covered=0), not_covered_rows={}
+        rep, _spec({"timeout_ceiling": 50, "not_covered": MutantCount(0)})
     )
-    assert entry["status"] == "regression"
-    assert entry.get("observed_timeouts") == 632
+    assert entry == {
+        "status": "regression",
+        "observed_survivors": 0,
+        "observed_timeouts": 632,
+        "timeout_ceiling": 50,
+    }
 
 
-def test_the_recorded_timed_out_run_is_refused() -> None:
-    """The run that showed the defect: 39 killed, 622 timed out, and no survivor reported.
-
-    A mutant gremlins could not finish is neither killed nor lived, so the
-    run reads as clean and fully efficacious on its counts alone.
-    """
-    tail = "Killed: 39, Lived: 0, Not covered: 102\nTimed out: 622, Not viable: 0, Skipped: 0\n"
-    rep = mutation_run.parse_gremlins_summary(GremlinsLog(tail), Prose("recorded"))
-    entry = mutation_run.drift_for(rep, _spec(timeout_ceiling=0, total_mutants=39))
-    assert entry["status"] == "regression"
-    assert entry.get("observed_timeouts") == 622
+def test_a_sweep_that_mostly_timed_out_is_refused() -> None:
+    """A mutant whose tests did not end is neither killed nor lived, so the counts read clean."""
+    mutants = (
+        *_mutants("KILLED", MutantCount(39)),
+        *_mutants("NOT COVERED", MutantCount(102)),
+        *_mutants("TIMED OUT", MutantCount(600)),
+        *_mutants("RUN TIMED OUT", MutantCount(22)),
+    )
+    entry = mutation_run.drift_for(
+        sweep_report(mutants, _LOG), _spec({"timeout_ceiling": 0, "total_mutants": 39})
+    )
+    assert entry == {
+        "status": "regression",
+        "observed_survivors": 0,
+        "observed_timeouts": 622,
+        "timeout_ceiling": 0,
+    }
 
 
 @pytest.mark.parametrize(
@@ -221,122 +222,182 @@ def test_the_recorded_timed_out_run_is_refused() -> None:
 )
 def test_the_ceiling_is_the_edge(timeouts: MutantCount, status: DriftStatus) -> None:
     """One timeout past the ceiling is refused; a run at it that matches the record is taken."""
-    rep = MutationReport("go", "gremlins", 721, 0, _SUMMARY, observed=Observed(timeouts=timeouts))
-    assert mutation_run.drift_for(rep, _spec(timeout_ceiling=2))["status"] == status
+    entry = mutation_run.drift_for(_report(timeouts=timeouts), _spec({"timeout_ceiling": 2}))
+    assert entry["status"] == status
 
 
 def test_the_record_s_own_figures_pass_the_gate_they_record() -> None:
-    """The Go baseline, spelled as the tail gremlins prints, is a run the lane takes."""
-    record = load_spec().get("bindings", {}).get("go", {}).get("baseline", {})
-    tail = (
-        f"Killed: {record.get('total_mutants', 0) - record.get('survivors', 0)}, "
-        + f"Lived: {record.get('survivors', 0)}, Not covered: {record.get('not_covered', 0)}\n"
-        + "Timed out: 0, Not viable: 0, Skipped: 0\n"
+    """The Go baseline, spelled as the mutants of a sweep, is a run the lane takes."""
+    block = load_spec().get("bindings", {}).get("go", {})
+    record = block.get("baseline", {})
+    hot = [PackageFile(Path(path).name) for path in block.get("hot_path", [])]
+    judged, survivors = record.get("total_mutants", 0), record.get("survivors", 0)
+    uncovered = record.get("not_covered", MutantCount(0))
+    made = record.get("generated", MutantCount(0))
+    mutants = (
+        *(mutant for file in hot for mutant in _mutants("KILLED", MutantCount(1), file)),
+        *_mutants("KILLED", MutantCount(judged - survivors - len(hot))),
+        *_mutants("LIVED", MutantCount(survivors)),
+        *_mutants("NOT COVERED", uncovered),
+        *_mutants("NOT VIABLE", MutantCount(made - judged - uncovered)),
     )
-    rep = mutation_run.parse_gremlins_summary(GremlinsLog(tail), Prose("the record"))
-    assert mutation_run.drift_for(rep, load_spec().get("bindings", {}))["status"] == "ok"
+    entry = mutation_run.drift_for(sweep_report(mutants, _LOG), load_spec().get("bindings", {}))
+    assert entry["status"] == "ok"
 
 
-# The variables the lane sets for gremlins.
-type _LaneVariable = Literal["ALETHEIA_REPO_ROOT", "ALETHEIA_LIB", "GOFLAGS"]
-_LANE_VARIABLES: tuple[_LaneVariable, ...] = ("ALETHEIA_REPO_ROOT", "ALETHEIA_LIB", "GOFLAGS")
+def test_a_hot_path_file_the_sweep_left_out_fails_the_lane() -> None:
+    """A file the sweep made no mutant in is named, though the survivors are the record's."""
+    other = RelPath("go/aletheia/yaml.go")
+    entry = mutation_run.drift_for(
+        sweep_report(_JUDGED, _LOG),
+        {"go": {"baseline": {"survivors": 1}, "hot_path": [_CLIENT_PATH, other]}},
+    )
+    assert entry == {
+        "status": "regression",
+        "observed_survivors": 1,
+        "baseline_survivors": 1,
+        "hot_path_without_mutants": [other],
+    }
 
-# The summary a sweep ends with: one mutant, killed.
-_SWEPT = GremlinsLog(
-    "Killed: 1, Lived: 0, Not covered: 0\nTimed out: 0, Not viable: 0, Skipped: 0\n"
+
+# The gremlins the lane runs is of the release the record pins.
+
+_PIN: Final = GremlinsVersion("0.10.0")
+_INSTALL: Final = "go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.0"
+
+
+def test_the_release_is_the_one_go_recorded_in_the_binary() -> None:
+    """The module's own line names it: not a dependency's, nor another program's module."""
+    dependency = BuildInfo("\tdep\tgithub.com/go-gremlins/gremlins\tv9.9.9\th1:x=\n")
+    assert gremlins_version(BuildInfo(dependency + built_from(_PIN))) == "0.10.0"
+    assert gremlins_version(dependency) is None
+    assert gremlins_version(BuildInfo("\tmod\texample.com/gremlins\tv0.10.0\th1:x=\n")) is None
+
+
+def test_the_pinned_release_is_taken(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A gremlins of the release the record pins is the one the lane runs."""
+    _ = install_gremlins(monkeypatch, info=built_from(_PIN))
+    assert check_gremlins(_PIN) == GREMLINS
+
+
+@pytest.mark.parametrize(
+    ("info", "said"),
+    [
+        (built_from(GremlinsVersion("0.6.0")), "0.6.0"),
+        (built_from(GremlinsVersion("0.10.0-rc1")), "0.10.0-rc1"),
+        (BuildInfo("/x/gremlins: could not read Go build info\n"), "of no release"),
+    ],
+    ids=["older", "candidate", "not-go"],
 )
-
-# What the search path finds as gremlins, so the lane's lookup succeeds; the
-# sweep itself runs in-process (``_Gremlins``), and this fails if it is run.
-_NEVER_RUNS = ScriptSource("raise SystemExit('the stand-in never runs')")
-
-
-@dataclass(frozen=True)
-class _Sweep:
-    """What the lane handed gremlins: its command, directory and variables, and the source there."""
-
-    argv: list[CommandWord]
-    cwd: Path
-    env: dict[_LaneVariable, Prose | None]
-    names: frozenset[Prose]
-    source: Prose
+def test_another_release_is_refused(
+    monkeypatch: pytest.MonkeyPatch, info: BuildInfo, said: Prose
+) -> None:
+    """A gremlins of any other release, or of none, is refused with the pinned one's install."""
+    _ = install_gremlins(monkeypatch, info=info)
+    assert check_gremlins(_PIN) == (
+        f"gremlins {said} is installed where the record pins 0.10.0: `{_INSTALL}`"
+    )
 
 
-@dataclass
-class _Gremlins:
-    """A stand-in for the lane's ``run_streaming`` of gremlins: it records each sweep."""
+@pytest.mark.parametrize("missing", ["go", "gremlins"])
+def test_a_program_that_is_not_installed_is_refused(
+    monkeypatch: pytest.MonkeyPatch, missing: Program
+) -> None:
+    """Without Go nothing says which release the binary is, and without gremlins nothing sweeps."""
+    _ = install_gremlins(monkeypatch, missing=missing)
+    assert check_gremlins(_PIN) == (
+        f"required executable not found on PATH: {missing}; gremlins is installed by `{_INSTALL}`"
+    )
 
-    sweeps: list[_Sweep] = field(default_factory=list[_Sweep])
 
-    def __call__(
-        self, cmd: list[CommandWord], *, cwd: Path, env: dict[Prose, Prose]
-    ) -> subprocess.CompletedProcess[GremlinsLog]:
-        """Record the sweep, reading the source while the copy exists, and print its summary."""
-        self.sweeps.append(
-            _Sweep(
-                cmd,
-                cwd,
-                {name: env.get(Prose(name)) for name in _LANE_VARIABLES},
-                frozenset(env),
-                Prose((cwd / "aletheia" / "client.go").read_text(encoding="utf-8")),
-            )
-        )
-        return subprocess.CompletedProcess(cmd, 0, _SWEPT, GremlinsLog(""))
+# The sweep itself.
 
 
 def _go_repo(root: Path) -> Path:
-    """Plant a tree whose Go source reads as edited, with a built kernel."""
+    """Plant a tree whose Go source reads as edited, with a configuration and a built kernel."""
     source = root / "go" / "aletheia" / "client.go"
     source.parent.mkdir(parents=True)
     _ = source.write_text("uncommitted edit\n", encoding="utf-8")
+    _ = (root / GO_CONFIG).write_text("unleash:\n  test-selection: false\n", encoding="utf-8")
     (root / "build").mkdir()
     _ = (root / "build" / "libaletheia-ffi.so").write_bytes(b"")
     return root.resolve()
 
 
-def _fake_gremlins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Gremlins:
-    """Let the lane find gremlins on the search path and sweep through the in-process stand-in."""
-    install_stand_in(tmp_path, monkeypatch, ToolName("gremlins"), _NEVER_RUNS)
-    gremlins = _Gremlins()
-    monkeypatch.setattr("tools.mutation_go_cases.run_streaming", gremlins)
-    return gremlins
+def _artifacts(tmp_path: Path) -> Path:
+    """Make the directory a run leaves its files in."""
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    return artifacts
 
 
-def test_the_sweep_runs_in_a_copy_named_as_the_repository(
+def _lane(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Gremlins:
+    """Stand in for the tool, and point the lane at a planted tree, whole-package stage."""
+    monkeypatch.setattr(mutation_run, "REPO_ROOT", _go_repo(tmp_path / "repo"))
+    monkeypatch.delenv(GO_STAGE_ENV, raising=False)
+    return install_gremlins(monkeypatch)
+
+
+def test_the_sweep_runs_in_a_copy_of_the_tree(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The tool runs in the copy's go/, the copy is the repository, the kernel is the tree's."""
-    repo = _go_repo(tmp_path / "repo")
-    gremlins = _fake_gremlins(tmp_path, monkeypatch)
+    """The tool runs in the copy's go/ with the tree's kernel, and the lane reads its report."""
+    gremlins = _lane(monkeypatch, tmp_path)
+    artifacts = _artifacts(tmp_path)
     copies = install_copies(monkeypatch, tmp_path / "copies")
+    for name in ("ALETHEIA_REPO_ROOT", "ALETHEIA_LIB", "GOWORK"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GOFLAGS", "-mod=mod")
-    monkeypatch.setattr(mutation_run, "REPO_ROOT", repo)
-    report = mutation_run.run_go(tmp_path)
-    assert report.error is None
-    assert (report.killed, report.survived) == (1, 0)
+    repo = mutation_run.REPO_ROOT
+    report = mutation_run.run_go(artifacts)
+    log = Prose("sweep of client.go\n")
+    assert report == one_killed(GO_LANE, log, _CLIENT_PATH)
+    assert (artifacts / GO_RAW_LOG).read_text(encoding="utf-8") == log
     assert copies.asked == [repo]
     [copy] = copies.made
-    [seen] = gremlins.sweeps
-    ran_in = seen.cwd
-    assert ran_in == copy / "go"
-    assert ran_in.name == "go"
-    assert not ran_in.is_relative_to(repo)
-    assert not ran_in.exists()
+    [seen, dry] = gremlins.calls
+    assert seen.cwd == copy / "go"
+    assert not copy.is_relative_to(repo)
     assert not copy.exists()
-    assert seen.argv == [
-        str(tmp_path / "bin" / "gremlins"),
+    assert seen.words == [
+        str(GREMLINS),
         "unleash",
         "--config",
         str(copy / GO_CONFIG),
+        "--output",
+        str(artifacts / GO_REPORT),
         "./aletheia",
     ]
-    assert seen.source == "uncommitted edit\n"
-    assert seen.env == {
-        "ALETHEIA_REPO_ROOT": str(copy),
+    assert dry.words == [
+        *seen.words[:-2],
+        str(artifacts / GO_CENSUS),
+        "--dry-run",
+        "./aletheia",
+    ]
+    assert (dry.cwd, dry.env) == (seen.cwd, seen.env)
+    assert seen.sources == {"client.go": "uncommitted edit\n"}
+    assert {
+        name: seen.env.get(EnvName(name))
+        for name in ("ALETHEIA_REPO_ROOT", "ALETHEIA_LIB", "GOWORK", "GOFLAGS")
+    } == {
+        "ALETHEIA_REPO_ROOT": None,
         "ALETHEIA_LIB": str(repo / "build" / "libaletheia-ffi.so"),
-        "GOFLAGS": r"-mod=mod -count=1 -skip=^(TestDocExamples|Example\w*)$",
+        "GOWORK": "off",
+        "GOFLAGS": r"-mod=mod -skip=^(TestDocExamples|Example\w*)$",
     }
+
+
+def test_the_workspace_is_off_whatever_the_caller_set(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A workspace the caller's shell names does not reach the sweep."""
+    gremlins = _lane(monkeypatch, tmp_path)
+    _ = install_copies(monkeypatch, tmp_path / "copies")
+    monkeypatch.setenv("GOWORK", "/elsewhere/go.work")
+    assert mutation_run.run_go(_artifacts(tmp_path)).error is None
+    assert [call.env[EnvName("GOWORK")] for call in gremlins.calls] == ["off", "off"]
 
 
 def test_no_variable_gremlins_reads_a_setting_from_reaches_the_sweep(
@@ -346,21 +407,18 @@ def test_no_variable_gremlins_reads_a_setting_from_reaches_the_sweep(
     """The caller's ``GREMLINS_`` variables are dropped, and every other variable is kept.
 
     gremlins reads a setting from ``GREMLINS_<KEY>`` ahead of the configuration
-    file, and any non-empty value of a mutator's ``ENABLED`` key, ``true``
-    included, turns that kind off; the tests gremlins runs read the rest of
-    the environment as the caller set it.
+    file; the tests gremlins runs read the rest of the environment as the
+    caller set it.
     """
-    repo = _go_repo(tmp_path / "repo")
-    gremlins = _fake_gremlins(tmp_path, monkeypatch)
+    gremlins = _lane(monkeypatch, tmp_path)
     _ = install_copies(monkeypatch, tmp_path / "copies")
-    monkeypatch.setenv("GREMLINS_MUTANTS_INVERT_LOGICAL_ENABLED", "true")
+    monkeypatch.setenv("GREMLINS_MUTANTS_INVERT_LOGICAL_ENABLED", "false")
     monkeypatch.setenv("GREMLINS_UNLEASH_TIMEOUT_COEFFICIENT", "3")
-    monkeypatch.setattr(mutation_run, "REPO_ROOT", repo)
-    report = mutation_run.run_go(tmp_path)
-    assert report.error is None
-    [seen] = gremlins.sweeps
-    assert not {name for name in seen.names if name.startswith("GREMLINS_")}
-    assert "PATH" in seen.names
+    assert mutation_run.run_go(_artifacts(tmp_path)).error is None
+    [seen, dry] = gremlins.calls
+    assert not {name for name in seen.env if name.startswith("GREMLINS_")}
+    assert EnvName("PATH") in seen.env
+    assert dry.env == seen.env
 
 
 def test_a_variable_is_dropped_only_where_it_names_a_gremlins_setting() -> None:
@@ -368,7 +426,7 @@ def test_a_variable_is_dropped_only_where_it_names_a_gremlins_setting() -> None:
     caller = {
         EnvName(name): EnvValue(value)
         for name, value in (
-            ("GREMLINS_MUTANTS_INVERT_LOGICAL_ENABLED", "true"),
+            ("GREMLINS_MUTANTS_INVERT_LOGICAL_ENABLED", "false"),
             ("GREMLINS_SILENT", "1"),
             ("GREMLINS", "kept"),
             ("GREMLINSNOT_A_SETTING", "kept"),
@@ -383,21 +441,98 @@ def test_a_variable_is_dropped_only_where_it_names_a_gremlins_setting() -> None:
 
 
 def test_the_sweep_s_flags_are_the_whole_goflags_when_none_was_set() -> None:
-    """With no GOFLAGS of the caller's, caching off and the harness's and examples' skip are all."""
-    assert (
-        mutation_run.go_sweep_goflags(mutation_run.GoFlags(""))
-        == r"-count=1 -skip=^(TestDocExamples|Example\w*)$"
+    """With no GOFLAGS of the caller's, the skip of the harness and the examples is all."""
+    flags = mutation_run.go_sweep_goflags(mutation_run.GoFlags(""))
+    assert flags == r"-skip=^(TestDocExamples|Example\w*)$"
+
+
+def test_a_sweep_that_ends_in_an_error_is_refused_with_its_log_kept(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gremlins exits at one where the package's own tests fail, and its log says which."""
+    gremlins = _lane(monkeypatch, tmp_path)
+    gremlins.failing = "sweep"
+    _ = install_copies(monkeypatch, tmp_path / "copies")
+    artifacts = _artifacts(tmp_path)
+    log = "sweep of client.go\n"
+    assert mutation_run.run_go(artifacts) == MutationReport(
+        "go", "gremlins", 0, 0, log, error="gremlins ended at exit 1"
+    )
+    assert (artifacts / GO_RAW_LOG).read_text(encoding="utf-8") == log
+
+
+def test_a_sweep_whose_tests_no_longer_pass_after_it_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Tests that broke under the sweep read as kills, and an earlier run's census hides nothing."""
+    gremlins = _lane(monkeypatch, tmp_path)
+    _ = install_copies(monkeypatch, tmp_path / "copies")
+    artifacts = _artifacts(tmp_path)
+    assert mutation_run.run_go(artifacts).error is None
+    assert (artifacts / GO_CENSUS).is_file()
+    gremlins.failing = "dry run"
+    log = Prose("sweep of client.go\n")
+    assert mutation_run.run_go(artifacts) == failed_census(GO_LANE, log, Prose("client.go"))
+    assert (artifacts / GO_RAW_LOG).read_text(encoding="utf-8") == log
+
+
+def test_a_sweep_off_its_census_is_refused_by_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The dry run lists what a sweep of the same tree makes; another list is another tree."""
+    gremlins = _lane(monkeypatch, tmp_path)
+    gremlins.unlisted = _CLIENT
+    _ = install_copies(monkeypatch, tmp_path / "copies")
+    assert mutation_run.run_go(_artifacts(tmp_path)).error == (
+        "the sweep is off the census taken after it: go/aletheia/client.go: swept 1, census 0"
     )
 
 
-def test_no_go_test_run_of_the_sweep_is_served_from_the_test_cache() -> None:
-    """The coverage run gremlins sets every mutant's limit from is measured, not served.
+def test_a_whole_sweep_is_held_to_its_census_file_by_file() -> None:
+    """The census's own mutants pass; a file off its count is named, whichever run lists it."""
+    yaml = _mutants("KILLED", MutantCount(1), PackageFile("yaml.go"))
+    census = (*_JUDGED, *yaml)
+    unread = Prose("go-gremlins.json does not read as a gremlins report: cut short")
+    assert held_to_census(census, census) == census
+    assert held_to_census(unread, census) == unread
+    assert held_to_census(yaml, census) == (
+        "the sweep is off the census taken after it: go/aletheia/client.go: swept 0, census 22"
+    )
+    assert held_to_census((*census, *yaml), _JUDGED) == (
+        "the sweep is off the census taken after it: go/aletheia/yaml.go: swept 2, census 0"
+    )
 
-    A cached coverage run times the cache, not the tests, so a limit set at a
-    multiple of it bears no relation to how long a mutant's tests take.
-    """
-    flags = str(mutation_run.go_sweep_goflags(mutation_run.GoFlags("-mod=mod"))).split()
-    assert "-count=1" in flags
+
+def test_a_mutant_a_comment_suppresses_ends_the_lane_by_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gremlins exits at zero over a suppressed mutant, and the lane does not."""
+    gremlins = _lane(monkeypatch, tmp_path)
+    gremlins.swept = "SKIPPED"
+    _ = install_copies(monkeypatch, tmp_path / "copies")
+    report = mutation_run.run_go(_artifacts(tmp_path))
+    assert report.error == (
+        "gremlins gave no verdict on SKIPPED CONDITIONALS_NEGATION at client.go:1"
+    )
+
+
+def test_a_gremlins_of_another_release_never_sweeps(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lane's report is the refusal of the release, before a copy is made."""
+    _ = _lane(monkeypatch, tmp_path)
+    other = built_from(GremlinsVersion("0.6.0"))
+    gremlins = install_gremlins(monkeypatch, info=other)
+    copies = install_copies(monkeypatch, tmp_path / "copies")
+    report = mutation_run.run_go(_artifacts(tmp_path))
+    assert report.error == check_gremlins(pinned_gremlins())
+    assert not gremlins.calls
+    assert not copies.asked
 
 
 def test_a_tree_without_a_kernel_is_a_refusal(
@@ -405,17 +540,80 @@ def test_a_tree_without_a_kernel_is_a_refusal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With no built library there is no sweep: the report says why, and the tool never ran."""
-    repo = _go_repo(tmp_path / "repo")
-    lib = repo / "build" / "libaletheia-ffi.so"
+    gremlins = _lane(monkeypatch, tmp_path)
+    lib = mutation_run.REPO_ROOT / "build" / "libaletheia-ffi.so"
     lib.unlink()
-    gremlins = _fake_gremlins(tmp_path, monkeypatch)
     copies = install_copies(monkeypatch, tmp_path / "copies")
-    monkeypatch.setattr(mutation_run, "REPO_ROOT", repo)
-    report = mutation_run.run_go(tmp_path)
-    assert report.error is not None
-    assert report.error.startswith("libaletheia-ffi.so not found")
+    report = mutation_run.run_go(_artifacts(tmp_path))
     assert report.error == (
         f"libaletheia-ffi.so not found at {lib}; run `cabal run shake -- build` first"
     )
-    assert not gremlins.sweeps
+    assert not gremlins.calls
     assert not copies.asked
+
+
+# The survivors, which the ledger names.
+
+
+def test_the_survivor_rows_are_read_from_the_lane_s_report(tmp_path: Path) -> None:
+    """The report the lane left gives each survivor's row; without one there is none to judge."""
+    assert go_survivor_rows(tmp_path) is None
+    text = json.dumps(spell_gremlins_report(_JUDGED))
+    _ = (tmp_path / GO_REPORT).write_text(text, encoding="utf-8")
+    assert go_survivor_rows(tmp_path) == {
+        ("INVERT_LOGICAL", "go/aletheia/client.go", "if a && b {"): 1
+    }
+
+
+_RECORDED: Final[LedgerRow] = {
+    "mutator": "INVERT_LOGICAL",
+    "file": "go/aletheia/client.go",
+    "text": "if a && b {",
+    "count": 1,
+}
+
+
+def _another_survivor_recorded() -> Spec:
+    """Stand in for the record with one Go survivor, on a line the planted tree does not have."""
+    return {"bindings": {"go": {"baseline": {"survivors": 1, "survivors_ledger": [_RECORDED]}}}}
+
+
+def test_a_survivor_traded_for_another_fails_the_lane(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At an unchanged count, the lane's own run holds each survivor to the ledger."""
+    gremlins = _lane(monkeypatch, tmp_path)
+    gremlins.swept = "LIVED"
+    _ = install_copies(monkeypatch, tmp_path / "copies")
+    base = mutation_run.REPO_ROOT / "benchmarks"
+    monkeypatch.setattr("sys.argv", ["mutation_run"])
+    monkeypatch.setattr(mutation_run, "RUNNERS", [("go", "NO_SKIP", mutation_run.run_go)])
+    monkeypatch.setattr(mutation_run, "bindings_in_scope", _every_binding)
+    monkeypatch.setattr(mutation_run, "load_spec", _another_survivor_recorded)
+    monkeypatch.setattr(mutation_run, "ARTIFACT_BASE", base)
+    monkeypatch.setattr(mutation_run, "short_sha", _a_commit)
+    assert mutation_run.main() == 1
+    summary = json.loads((base / "abc1234" / "summary.json").read_text(encoding="utf-8"))
+    assert summary["drift"]["go"] == {
+        "status": "regression",
+        "observed_survivors": 1,
+        "baseline_survivors": 1,
+        "stale_ledger": [_RECORDED],
+        "unrecorded_survivors": [
+            {
+                "mutator": "CONDITIONALS_NEGATION",
+                "file": "go/aletheia/client.go",
+                "text": "uncommitted edit",
+                "count": 1,
+            }
+        ],
+    }
+
+
+def _every_binding(_repo_root: Path) -> None:
+    """Stand in for the scope of a run that sweeps every binding."""
+
+
+def _a_commit(_repo_root: Path) -> ShortSha:
+    """Stand in for the commit a run records."""
+    return ShortSha("abc1234")

@@ -367,8 +367,8 @@ pub(crate) fn protocol(msg: impl Into<String>) -> Error {
 /// The keys of a bound refusal's triple.
 const BOUND_TRIPLE_KEYS: [&str; 3] = ["bound_kind", "observed", "limit"];
 
-/// The two spellings of an acknowledgement: the kernel writes the compact one
-/// and a mock the spaced one.
+/// The spellings of an acknowledgement: the kernel writes the spaced one
+/// and a mock the compact one.
 const ACK_COMPACT: &str = r#"{"status":"ack"}"#;
 const ACK_SPACED: &str = r#"{"status": "ack"}"#;
 

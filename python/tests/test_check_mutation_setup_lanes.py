@@ -189,17 +189,13 @@ def test_a_python_lane_without_its_steps_exits_2(
 # tests still plant; the kinds are its lines naming a block.
 _ALL_ON: Final = (
     "mutants:\n"
-    + "  invert-assignments:\n    enabled: true\n"
     + "  invert-bitwise:\n    enabled: true\n"
-    + "  invert-bwassign:\n    enabled: true\n"
-    + "  invert-logical:\n    enabled: true\n"
     + "  invert-loopctrl:\n    enabled: true\n"
-    + "  remove-self-assignments:\n    enabled: true\n"
 )
 _SHIPPED_OFF: Final = tuple(
     GremlinsMutator(line.strip().removesuffix(":")) for line in _ALL_ON.splitlines()[1::2]
 )
-_LOGICAL_ON: Final = "  invert-logical:\n    enabled: true\n"
+_LOOPCTRL_ON: Final = "  invert-loopctrl:\n    enabled: true\n"
 
 
 def _plant_gremlins_text(root: Path, monkeypatch: pytest.MonkeyPatch, text: Prose) -> None:
@@ -265,14 +261,26 @@ def test_each_default_off_mutator_left_off_is_named(
 
 @pytest.mark.parametrize(
     "value",
-    [YamlScalar('"true"'), YamlScalar("yes"), YamlScalar("on"), YamlScalar(""), None],
+    [YamlScalar("yes"), YamlScalar("on"), YamlScalar(""), None],
     ids=str,
 )
 def test_a_kind_gremlins_reads_as_off_is_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: YamlScalar | None
 ) -> None:
-    """A quoted ``"true"``, a YAML 1.1 ``yes`` or ``on``, a null, or no block leaves a kind off."""
-    name = GremlinsMutator("invert-logical")
+    """A YAML 1.1 ``yes`` or ``on``, a null, or no block leaves a kind off."""
+    name = GremlinsMutator("invert-loopctrl")
+    _plant_gremlins(tmp_path, monkeypatch, {name: value})
+    assert check_mutation_setup_lanes.go_lane_turns_on_the_default_off_mutators() == [
+        _left_off(name)
+    ]
+
+
+@pytest.mark.parametrize("value", [YamlScalar('"true"'), YamlScalar("1")], ids=str)
+def test_a_kind_turned_on_by_no_boolean_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: YamlScalar
+) -> None:
+    """A quoted ``"true"`` and a ``1``, which gremlins takes, are not the form this gate reads."""
+    name = GremlinsMutator("invert-loopctrl")
     _plant_gremlins(tmp_path, monkeypatch, {name: value})
     assert check_mutation_setup_lanes.go_lane_turns_on_the_default_off_mutators() == [
         _left_off(name)
@@ -285,7 +293,7 @@ def test_a_kind_gremlins_reads_as_off_is_named(
         pytest.param(Prose("unleash:\n  timeout-coefficient: 50\n"), id="no mutants block"),
         pytest.param(Prose(""), id="an empty file"),
         pytest.param(Prose("mutants:\n"), id="a null mutants block"),
-        pytest.param(Prose("mutants: [invert-logical]\n"), id="a list of mutants"),
+        pytest.param(Prose("mutants: [invert-loopctrl]\n"), id="a list of mutants"),
         pytest.param(Prose("- mutants\n"), id="a list at the top"),
     ],
 )
@@ -306,21 +314,21 @@ def test_a_kind_whose_block_is_no_mapping_is_named(
     _plant_gremlins_text(
         tmp_path,
         monkeypatch,
-        Prose(_ALL_ON.replace(_LOGICAL_ON, "  invert-logical: true\n")),
+        Prose(_ALL_ON.replace(_LOOPCTRL_ON, "  invert-loopctrl: true\n")),
     )
     assert check_mutation_setup_lanes.go_lane_turns_on_the_default_off_mutators() == [
-        _left_off(GremlinsMutator("invert-logical"))
+        _left_off(GremlinsMutator("invert-loopctrl"))
     ]
 
 
 @pytest.mark.parametrize(
     ("text", "key"),
     [
-        pytest.param(Prose(_ALL_ON + _LOGICAL_ON), Prose("invert-logical"), id="a kind repeated"),
+        pytest.param(Prose(_ALL_ON + _LOOPCTRL_ON), Prose("invert-loopctrl"), id="a kind repeated"),
         pytest.param(
             Prose(
                 _ALL_ON.replace(
-                    _LOGICAL_ON, "  invert-logical:\n    enabled: false\n    enabled: true\n"
+                    _LOOPCTRL_ON, "  invert-loopctrl:\n    enabled: false\n    enabled: true\n"
                 )
             ),
             Prose("enabled"),
@@ -349,12 +357,12 @@ def test_a_config_gremlins_refuses_for_a_repeated_key_is_named(
     ("text", "problem"),
     [
         pytest.param(
-            Prose(_ALL_ON.replace(_LOGICAL_ON, "  invert-logical:\n    enabled: !!bool yes\n")),
+            Prose(_ALL_ON.replace(_LOOPCTRL_ON, "  invert-loopctrl:\n    enabled: !!bool yes\n")),
             Prose("'yes' is no YAML 1.2 boolean"),
             id="a 1.1 boolean tagged",
         ),
         pytest.param(
-            Prose(_ALL_ON.replace(_LOGICAL_ON, "  invert-logical:\n    enabled: !!bool tRuE\n")),
+            Prose(_ALL_ON.replace(_LOOPCTRL_ON, "  invert-loopctrl:\n    enabled: !!bool tRuE\n")),
             Prose("'tRuE' is no YAML 1.2 boolean"),
             id="a boolean in mixed case tagged",
         ),
@@ -379,10 +387,10 @@ def test_a_config_gremlins_cannot_read_is_named(
 def test_a_key_with_a_capital_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A capitalised twin, which gremlins reads in place of the lowercase key, is named."""
     _plant_gremlins_text(
-        tmp_path, monkeypatch, Prose(_ALL_ON + "  Invert-Logical:\n    enabled: false\n")
+        tmp_path, monkeypatch, Prose(_ALL_ON + "  Invert-Loopctrl:\n    enabled: false\n")
     )
     assert check_mutation_setup_lanes.go_lane_turns_on_the_default_off_mutators() == [
-        f"[go/mutators] {GO_CONFIG} holds the key 'Invert-Logical': gremlins reads every key "
+        f"[go/mutators] {GO_CONFIG} holds the key 'Invert-Loopctrl': gremlins reads every key "
         + "lowercased, so a key with a capital stands in for the one this gate reads"
     ]
 
@@ -394,7 +402,7 @@ def test_a_second_document_is_left_unread_as_gremlins_leaves_it(
     _plant_gremlins_text(
         tmp_path,
         monkeypatch,
-        Prose(f"{_ALL_ON}---\nmutants:\n  invert-logical:\n    enabled: false\n"),
+        Prose(f"{_ALL_ON}---\nmutants:\n  invert-loopctrl:\n    enabled: false\n"),
     )
     assert not check_mutation_setup_lanes.go_lane_turns_on_the_default_off_mutators()
 
@@ -403,11 +411,11 @@ def test_a_dotted_key_is_named_in_the_nested_form_s_words(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A kind switched on through a dotted key, which gremlins resolves and this gate does not."""
-    name = GremlinsMutator("invert-logical")
+    name = GremlinsMutator("invert-loopctrl")
     _plant_gremlins_text(
         tmp_path,
         monkeypatch,
-        Prose(f"{_ALL_ON.replace(_LOGICAL_ON, '')}mutants.{name}.enabled: true\n"),
+        Prose(f"{_ALL_ON.replace(_LOOPCTRL_ON, '')}mutants.{name}.enabled: true\n"),
     )
     assert check_mutation_setup_lanes.go_lane_turns_on_the_default_off_mutators() == [
         _left_off(name)

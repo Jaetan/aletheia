@@ -392,11 +392,13 @@ jobs:
             go/go.sum
             go/excel/go.sum
 
+      # Pinned to the version docs/MUTATION_BENCH.yaml records; the runner
+      # refuses any other.
       - name: Install gremlins (Go mutation tool)
         if: env.LANE_SWEEPS != '0' && matrix.binding == 'go'
         run: |
           set -euo pipefail
-          go install github.com/go-gremlins/gremlins/cmd/gremlins@latest
+          go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.10.0
           echo "${HOME}/go/bin" >> "${GITHUB_PATH}"
 
       # cargo-mutants is pinned to the version docs/MUTATION_BENCH.yaml

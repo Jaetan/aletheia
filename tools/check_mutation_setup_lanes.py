@@ -241,12 +241,8 @@ _LIBRARY_TAKES_THE_FORM = (CMakeWord("aletheia-cpp"), CMakeWord("${ALETHEIA_CPP_
 
 # The mutators gremlins ships off, each of which the Go lane turns on.
 GO_DEFAULT_OFF_MUTATORS = (
-    GremlinsMutator("invert-assignments"),
     GremlinsMutator("invert-bitwise"),
-    GremlinsMutator("invert-bwassign"),
-    GremlinsMutator("invert-logical"),
     GremlinsMutator("invert-loopctrl"),
-    GremlinsMutator("remove-self-assignments"),
 )
 
 
@@ -677,11 +673,11 @@ def go_lane_turns_on_the_default_off_mutators() -> list[Prose]:
     document and leaves any other unread; it refuses a repeated key or a
     boolean YAML 1.2 does not spell, and gremlins, named the file, then stops
     before it sweeps; it lowercases every key, so a key with a capital can stand
-    in for the one this gate reads; and it asserts the value's type, so a
-    quoted ``"true"``, or a ``yes`` or an ``on`` that PyYAML would read as
-    true, leaves the kind off.  The switch is read nested under ``mutants:``,
-    the form the file spells; gremlins' reader also resolves a dotted key
-    naming the whole path, which this gate does not.
+    in for the one this gate reads; and a ``yes`` or an ``on``, which PyYAML
+    would read as true, leaves the kind off.  The gate asks for the one form
+    the file spells, the boolean nested under ``mutants:``: gremlins also takes
+    a quoted ``"true"`` or a ``1``, and a dotted key naming the whole path,
+    which this gate does not.
     """
     text = read_or_exit(REPO_ROOT / GO_CONFIG)
     try:

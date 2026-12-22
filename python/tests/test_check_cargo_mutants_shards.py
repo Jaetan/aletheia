@@ -363,7 +363,7 @@ def _version(status: ExitStatus, printed: Prose) -> subprocess.CompletedProcess[
         (None, "required executable not found on PATH: cargo"),
         (
             _version(ExitStatus(101), Prose("error: no such command: `mutants`\n")),
-            "cargo-mutants is not installed: cargo install cargo-mutants --locked",
+            "cargo-mutants is not installed: cargo install cargo-mutants --version 27.1.0 --locked",
         ),
         (
             _version(ExitStatus(0), Prose("cargo-mutants 26.3.0\n")),

@@ -21,7 +21,7 @@ must be one of its rows, by mutator, repository-relative file and
 source-line text, up to the count the row records, and every row a survivor:
 a survivor traded for another leaves the count unchanged and fails the lane
 all the same.  The C++ census by kill route is held to ``kill_routes``, and
-every file the C++ ``hot_path`` names must hold a mutant.
+every file the C++ and the Go ``hot_path`` name must hold a mutant.
 
 An ``unobserved_ledger`` is held the same way, over the kills no test observes
 by behaviour: the mutants the C++ lane attributes to a check the standard
@@ -32,13 +32,12 @@ language does not define, with no test saying so, is a gap somebody has to
 look at rather than a number to carry; a recorded row the run no longer
 produces is a stale record.
 
-A ``not_covered`` count and a ``not_covered_ledger`` are held for the Go
-lane, whose tool reports the mutants on lines no test executes: a run with
-more or fewer of them than the record fails, and each one is keyed on its
-source line as a survivor is and must be a recorded row, and every row one
-the run produces, the rows being the lines coverage cannot attribute to a
-test, a package-level constant being the case.  A line that lost its test is
-then a finding of this lane, not a number that drifted.
+A ``not_covered`` count is held for the Go lane, whose tool reports the
+mutants on lines no test executes: a run with more or fewer of them than the
+record fails, so a line that lost its test is a finding of this lane.  A Go
+mutant a comment suppresses, one whose test run reached no verdict and one
+whose kill did not repeat end the lane in an error that names each, whatever
+the record says.
 
 Per-binding env contract:
 
@@ -99,8 +98,8 @@ The Go lane in shards, so CI can sweep the package's files across machines
                                the package's own configuration takes the
                                whole package's census; a shard judges no
                                survivor.  ``merge``:
-                               nothing is swept; the shards' records and logs
-                               are read from the directory
+                               nothing is swept; the shards' records, reports
+                               and logs are read from the directory
                                ALETHEIA_MUTATION_GO_SHARDS names, held to the
                                census the shards took, and gated as the whole
                                package is.
@@ -140,11 +139,16 @@ Artifacts written:
                    the Python lane (ALETHEIA_MUTATION_PYTHON_STAGE); recorded,
                    not gated
     go.json        same shape
-    go-1.json, go-1.raw.txt, go-shard-1.json
-                   one shard's census, log and record (the dry run's census,
-                   the domain and the shard's files) where the run is one
-                   shard of the Go lane (ALETHEIA_MUTATION_GO_STAGE); recorded,
-                   not gated
+    go-gremlins.json
+                   gremlins' own report: every Go mutant with its status and
+                   its source line, which the ledger check reads; the merge
+                   writes the shards' reports as one
+    go-1.json, go-1.raw.txt, go-gremlins-1.json, go-census-1.json, go-shard-1.json
+                   one shard's counts, log, gremlins' reports of its sweep and
+                   of its dry run, and record (the dry run's census, the
+                   domain and the shard's files) where the run is one shard of
+                   the Go lane (ALETHEIA_MUTATION_GO_STAGE); recorded, not
+                   gated
     go-shards.json each shard's wall clock, written by the merge stage
     cpp.json       same shape
     rust.json      same shape
@@ -197,7 +201,6 @@ record and each lane's configuration to the tree without running a tool.
 from __future__ import annotations
 
 import argparse
-import collections
 import json
 import os
 import re
@@ -207,7 +210,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NewType
+from typing import TYPE_CHECKING, NewType
 
 from tools._branch_diff import branch_changes
 from tools._common import (
@@ -223,25 +226,34 @@ from tools._progress import reported, reporting
 from tools.mutation_cpp import cpp_survivor_rows, cpp_unobserved_rows, run_cpp
 from tools.mutation_drift import drift_for
 from tools.mutation_go import (
+    GO_CENSUS,
     GO_CONFIG,
     GO_LANE,
     GO_MERGE_STAGE,
     GO_RAW_LOG,
+    GO_REPORT,
     Binding,
     GremlinsLog,
     ShortSha,
+    check_gremlins,
     cut_go_shard,
     go_refusal,
     go_stage,
+    go_survivor_rows,
     gremlins_command,
+    held_to_census,
     merge_go_shards,
-    parse_gremlins_summary,
+    pinned_gremlins,
     record_go_shard,
     shard_binding,
+    shard_census_name,
     shard_log_name,
+    shard_report_name,
+    sweep_report,
     without_gremlins_settings,
 )
-from tools.mutation_go_cases import sweep_go_package
+from tools.mutation_go import ShardNumber as GoShardNumber
+from tools.mutation_go_report import read_gremlins_report
 from tools.mutation_python import (
     PYTHON_LANE,
     PYTHON_MERGE_STAGE,
@@ -261,7 +273,6 @@ from tools.mutation_report import (
     DriftEntry,
     MutationReport,
     Observed,
-    SurvivorKey,
     load_spec,
     scratch_tree_or_report,
 )
@@ -278,6 +289,8 @@ from aletheia.common_types import ExitStatus, Prose
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+
+    from tools.mutation_go_report import GoMutants
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ARTIFACT_BASE = REPO_ROOT / "benchmarks" / "mutation"
@@ -630,26 +643,21 @@ def merge_python_shards(artifact_dir: Path, commit: ShortSha) -> MutationReport:
 
 
 def run_go(artifact_dir: Path) -> MutationReport:
-    """Run gremlins on the Go aletheia/ package and parse its tail summary.
-
-    Output is a text summary with ``Killed``, ``Lived`` (= survived),
-    ``Not covered`` and ``Mutator coverage`` lines.
+    """Run gremlins on the Go aletheia/ package and read the report it writes.
 
     AGENTS.md cat 14(g) names go-mutesting / gomut / mutate; ``gremlins``
     is the actively-maintained successor (zimmski's repo is unmaintained
-    since 2021 and panics on Go 1.26 internals).  Same operator set, same
-    intent, just a different implementation.
+    since 2021 and panics on Go 1.26 internals).  Same intent, with operators
+    of its own.
 
-    gremlins tests each mutant in a copy of the ``go/`` module alone, under
-    the system's temporary directory, where nothing outside the module is.
-    The package's tests read the documents, the corpus and the kernel's
-    header from the repository, and load the kernel, so the lane names both:
-    ``ALETHEIA_REPO_ROOT`` a scratch copy of the whole tree, which the sweep
-    runs from (``scratch_worktree``), and ``ALETHEIA_LIB`` the tree's own
-    built library, which the copy does not carry.  Without them every test
-    that reads the repository fails in gremlins' copy, and every mutant reads
-    as killed whatever it changed.  The doc-example harness and the Example
-    functions are skipped (``go_sweep_goflags``).
+    The sweep runs in a scratch copy of the whole tree (``scratch_worktree``),
+    where the package's tests find the documents, the corpus and the kernel's
+    header beside them, and ``ALETHEIA_LIB`` names the tree's own built
+    library, which the copy does not carry.  It runs with the workspace off:
+    gremlins downloads the module's dependencies as it starts, which in the
+    workspace writes to ``go.work.sum``, and a module that changed under it is
+    one it sweeps one mutant at a time.  The doc-example harness and the
+    Example functions are skipped (``go_sweep_goflags``).
 
     The stage (``go_stage``) selects the whole package, one shard of it, or
     the merge of the shards' sweeps (``tools/mutation_go.py``).
@@ -665,62 +673,88 @@ def run_go(artifact_dir: Path) -> MutationReport:
     if isinstance(tools, MutationReport):
         return tools
     gremlins, lib = tools
-    header = Prose("")
     with scratch_tree_or_report(REPO_ROOT, "go", "gremlins") as tree:
         if isinstance(tree, MutationReport):
             return tree
         env = without_gremlins_settings({EnvName(k): EnvValue(v) for k, v in os.environ.items()})
-        env[EnvName("ALETHEIA_REPO_ROOT")] = EnvValue(str(tree))
         env[EnvName("ALETHEIA_LIB")] = EnvValue(str(lib))
+        env[EnvName("GOWORK")] = EnvValue("off")
         env[EnvName("GOFLAGS")] = EnvValue(
             go_sweep_goflags(GoFlags(env.get(EnvName("GOFLAGS"), "")))
         )
-        # gremlins targets the package directory and runs the package's tests
-        # against each mutant: the canonical aletheia/ subpackage, the only Go
-        # module holding runtime code.
-        cut = None if stage is None else cut_go_shard(tree, stage)
-        proc = sweep_go_package(gremlins_command(gremlins, tree), tree, env)
-        if stage is not None and cut is not None:
-            # The census comes after the sweep, under the package's own
-            # configuration: before it, the dry run would leave the package
-            # compiled for the coverage run gremlins times every mutant by
-            # (tools/mutation_go.py).
-            _ = (tree / GO_CONFIG).write_text(cut.package_config, encoding="utf-8")
-            dry = run_capture(
-                gremlins_command(gremlins, tree, "--dry-run"), cwd=tree / "go", env=env
-            )
-            recorded = record_go_shard(stage, cut, GremlinsLog(dry.stdout), artifact_dir)
-            if recorded is None:
-                return go_refusal(
-                    binding,
-                    Prose(f"the dry run listed no mutant (exit {dry.returncode}):\n{dry.stderr}"),
-                    GremlinsLog(proc.stdout),
-                )
-            header = recorded
-    raw = header + proc.stdout
-    _ = (artifact_dir / (GO_RAW_LOG if stage is None else shard_log_name(stage))).write_text(raw)
+        return _sweep_go(gremlins, tree, env, artifact_dir, stage)
 
-    return parse_gremlins_summary(GremlinsLog(raw), Prose(f"exit {proc.returncode}"), binding)
+
+def _sweep_go(
+    gremlins: Path,
+    tree: Path,
+    env: dict[EnvName, EnvValue],
+    artifact_dir: Path,
+    stage: GoShardNumber | None,
+) -> MutationReport:
+    """Sweep the package in the copy ``tree``, whole or the stage's shard of it, and report it.
+
+    With no threshold set, gremlins exits zero whatever the tests said, so any
+    other exit is a run that gave no verdict.  A dry run of the whole package
+    follows the sweep.  It runs the unmutated tests once more, so a library or
+    a test that broke under the sweep, and read as a kill of every mutant after
+    it, ends the lane in an error; and it lists the census that a whole sweep
+    is held to here, and the shards' sweeps in their merge.
+    """
+    binding, report, raw_log, listed = (
+        (GO_LANE, GO_REPORT, GO_RAW_LOG, GO_CENSUS)
+        if stage is None
+        else (
+            shard_binding(stage),
+            shard_report_name(stage),
+            shard_log_name(stage),
+            shard_census_name(stage),
+        )
+    )
+    cut = None if stage is None else cut_go_shard(tree, stage)
+    command = gremlins_command(gremlins, tree, artifact_dir / report)
+    proc = run_streaming(command, cwd=tree / "go", env=env)
+    log = GremlinsLog(proc.stdout)
+    _ = (artifact_dir / raw_log).write_text(log)
+    if proc.returncode != 0:
+        return go_refusal(binding, Prose(f"gremlins ended at exit {proc.returncode}"), log)
+    if cut is not None:
+        _ = (tree / GO_CONFIG).write_text(cut.package_config, encoding="utf-8")
+    census = _go_census(gremlins, tree, env, artifact_dir / listed)
+    if not isinstance(census, tuple):
+        return go_refusal(binding, census, log)
+    mutants = read_gremlins_report(artifact_dir / report)
+    if cut is None:
+        return sweep_report(held_to_census(mutants, census), log)
+    log = GremlinsLog(record_go_shard(cut, census, artifact_dir) + log)
+    _ = (artifact_dir / raw_log).write_text(log)
+    return sweep_report(mutants, log, binding)
+
+
+def _go_census(
+    gremlins: Path, tree: Path, env: dict[EnvName, EnvValue], report: Path
+) -> GoMutants | Prose:
+    """List the mutants of the copy ``tree`` by a dry run, or say why there is no list."""
+    command = gremlins_command(gremlins, tree, report, "--dry-run")
+    dry = run_capture(command, cwd=tree / "go", env=env)
+    if dry.returncode != 0:
+        ended = f"the dry run that takes the census ended at exit {dry.returncode}"
+        return Prose(f"{ended}\n{dry.stdout}{dry.stderr}")
+    return read_gremlins_report(report)
 
 
 def _go_tools(binding: Binding) -> tuple[Path, Path] | MutationReport:
-    """Find gremlins and the built kernel library, or report which of them is missing."""
-    found = shutil.which("gremlins")
-    if found is None:
-        return go_refusal(
-            binding,
-            Prose(
-                "gremlins not in PATH; run "
-                + "`go install github.com/go-gremlins/gremlins/cmd/gremlins@latest`"
-            ),
-        )
+    """Find the pinned gremlins and the built kernel library, or report why one is not there."""
+    gremlins = check_gremlins(pinned_gremlins())
+    if not isinstance(gremlins, Path):
+        return go_refusal(binding, gremlins)
     lib = REPO_ROOT / "build" / "libaletheia-ffi.so"
     if not lib.is_file():
         return go_refusal(
             binding,
             Prose(f"libaletheia-ffi.so not found at {lib}; run `cabal run shake -- build` first"),
         )
-    return Path(found), lib
+    return gremlins, lib
 
 
 # The flags the go command reads from its environment, as GOFLAGS spells them.
@@ -736,51 +770,12 @@ GO_EXAMPLES = r"Example\w*"
 
 
 def go_sweep_goflags(caller: GoFlags) -> GoFlags:
-    """Return the caller's ``GOFLAGS`` with test caching off, the harness and the examples skipped.
+    """Return the caller's ``GOFLAGS`` with the harness and the examples skipped.
 
-    ``go test`` reads both from ``GOFLAGS``, the one route to a test flag
-    gremlins leaves open, and its coverage run and every mutant's run inherit
-    them alike.  gremlins times its coverage run and stops each mutant's run
-    at a multiple of that (``go/.gremlins.yaml``'s ``timeout-coefficient``), so
-    a coverage run served from the test cache, as one is after a dry run of the
-    same tree, stops every mutant before its tests end: measured on one shard
-    at gremlins' default multiple of three, 362 of 382 mutants timed out.
+    ``go test`` reads a test flag from ``GOFLAGS`` too, which gremlins' coverage
+    run and every mutant's run inherit alike.
     """
-    return GoFlags(f"{caller} -count=1 -skip=^({GO_DOC_HARNESS}|{GO_EXAMPLES})$".strip())
-
-
-# One mutant gremlins reported, by the verdict its log line opens with.
-_GO_MUTANT_RE = re.compile(r"(NOT COVERED|LIVED) (\w+) at ([\w.]+\.go):(\d+):\d+")
-
-
-def go_mutant_rows(
-    raw: str, verdict: Literal["NOT COVERED", "LIVED"], repo_root: Path = REPO_ROOT
-) -> dict[SurvivorKey, int]:
-    """Key a gremlins run's mutants of one verdict on their source lines.
-
-    The verdict is the one the log line opens with: ``LIVED`` for a survivor,
-    ``NOT COVERED`` for a mutant on a line no test executes.  gremlins names
-    each by mutator, file and position; the position is turned into the text
-    of the line it names, read from the tree the sweep ran on, so the row
-    survives an edit above it and not an edit of it.  A file the tree no
-    longer has, or a line past its end, keeps the position as text, so the row
-    still fails to match a recorded one rather than vanishing.
-    """
-    rows: dict[SurvivorKey, int] = collections.Counter()
-    lines_of: dict[str, list[str]] = {}
-    for found, mutator, file, line in _GO_MUTANT_RE.findall(raw):
-        if found != verdict:
-            continue
-        rel = f"go/aletheia/{file}"
-        if rel not in lines_of:
-            source = repo_root / rel
-            lines_of[rel] = (
-                source.read_text(encoding="utf-8").split("\n") if source.is_file() else []
-            )
-        index = int(line) - 1
-        text = lines_of[rel][index].strip() if 0 <= index < len(lines_of[rel]) else f"line {line}"
-        rows[(mutator, rel, text)] += 1
-    return rows
+    return GoFlags(f"{caller} -skip=^({GO_DOC_HARNESS}|{GO_EXAMPLES})$".strip())
 
 
 # ── Diff-scope ──────────────────────────────────────────────────────────────
@@ -974,10 +969,9 @@ def main() -> int:
         if rep.binding == "rust":
             rows = rust_survivor_rows(artifact_dir)
         if rep.binding == "go":
-            rows = go_mutant_rows(rep.raw_log, "LIVED")
+            rows = go_survivor_rows(artifact_dir)
         unobserved = cpp_unobserved_rows(artifact_dir) if is_cpp else None
-        not_covered = go_mutant_rows(rep.raw_log, "NOT COVERED") if rep.binding == "go" else None
-        drift[rep.binding] = drift_for(rep, bindings, rows, unobserved, not_covered)
+        drift[rep.binding] = drift_for(rep, bindings, rows, unobserved)
     any_drift = any(entry["status"] in ("error", "regression", "stale") for entry in drift.values())
 
     summary = {

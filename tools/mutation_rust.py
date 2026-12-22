@@ -204,6 +204,9 @@ def cargo_mutants_version(text: str) -> CargoMutantsVersion | None:
 
 def check_cargo_mutants(pinned: CargoMutantsVersion | None) -> Path | Prose:
     """Return cargo's path when cargo-mutants is installed at ``pinned``, else why it is not."""
+    if pinned is None:
+        return Prose("docs/MUTATION_BENCH.yaml pins no cargo-mutants release")
+    install = f"cargo install cargo-mutants --version {pinned} --locked"
     try:
         cargo = find_executable("cargo")
     except RuntimeError as exc:
@@ -211,8 +214,8 @@ def check_cargo_mutants(pinned: CargoMutantsVersion | None) -> Path | Prose:
     version = run_capture([cargo, "mutants", "--version"])
     found = cargo_mutants_version(version.stdout) if version.returncode == 0 else None
     if found is None:
-        return Prose("cargo-mutants is not installed: cargo install cargo-mutants --locked")
-    if pinned is not None and found != pinned:
+        return Prose(f"cargo-mutants is not installed: {install}")
+    if found != pinned:
         return Prose(f"cargo-mutants {found} is installed where the record pins {pinned}")
     return Path(cargo)
 
@@ -230,9 +233,8 @@ def _check_rust_tools(pinned: CargoMutantsVersion | None) -> tuple[str, Path] | 
 
 def pinned_version() -> CargoMutantsVersion | None:
     """Read the cargo-mutants version the record pins, or None where it pins none."""
-    spec = load_spec().get("bindings", {}).get("rust", {})
-    version = cast("Mapping[str, object]", spec).get("version")
-    return CargoMutantsVersion(version) if isinstance(version, str) else None
+    version = load_spec().get("bindings", {}).get("rust", {}).get("version")
+    return None if version is None else CargoMutantsVersion(version)
 
 
 def rust_shards() -> ShardCount:

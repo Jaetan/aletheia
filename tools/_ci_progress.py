@@ -61,12 +61,13 @@ def either(*kinds: Progress) -> Progress:
     )
 
 
-# The mutation tools' own counts: mutmut's and Mull's ``k/n``, gremlins' and cargo-mutants' outcome
-# of each mutant as it is tested, and cargo-mutants' run of the unmutated tree before them.
+# The mutation tools' own counts: mutmut's, Mull's and gremlins' ``k/n``, gremlins' and
+# cargo-mutants' outcome of each mutant as it is tested, and cargo-mutants' run of the unmutated
+# tree before them.
 _MUTATION_TOOLS = Progress(
     PatternText(
-        r"(?P<done>\d+)/(?P<total>\d+)(?:\s+🎉|\. )"
-        + r"|^\s*(KILLED|LIVED|NOT COVERED|TIMED OUT|NOT VIABLE)\s"
+        r"(?P<done>\d+)/(?P<total>\d+)(?:\s+🎉|\. | · )"
+        + r"|^\s*(KILLED|LIVED|NOT COVERED|(RUN )?TIMED OUT|NOT VIABLE|SKIPPED|ERRORED|FLAKY)\s"
         + r"|^(caught|MISSED|TIMEOUT|unviable)\s+\S|^ok\s+Unmutated baseline\b"
     )
 )

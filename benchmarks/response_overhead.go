@@ -3,12 +3,12 @@
 
 // Microbenchmark: response parsing overhead on the Go side.
 //
-// Measures the cost of each step in the ack response path:
-// 1. String comparison (current fast path)
-// 2. json.Unmarshal (slow path / baseline)
-// 3. Hypothetical binary: read status byte
+// Measures the cost of each step in the ack response path: the string
+// comparison (current fast path), json.Unmarshal into a map and into a struct
+// (slow path / baseline), a hypothetical binary status byte, and the copy of a
+// C string into a Go one.
 //
-// Run: cd benchmarks && go test -bench=. -benchmem response_overhead_test.go
+// Run: go run benchmarks/response_overhead.go
 
 package main
 
@@ -24,8 +24,7 @@ const (
 	iterations = 5_000_000
 	warmup     = 500_000
 
-	ackCompact = `{"status":"ack"}`
-	ackSpaced  = `{"status": "ack"}`
+	ackReply = `{"status": "ack"}`
 
 	violationJSON = `{"type":"property","status":"fails","property_index":0,` +
 		`"timestamp":1234567890,"reason":"Signal EngineSpeed exceeded 220"}`
@@ -57,14 +56,14 @@ func main() {
 	fmt.Println("Response parsing overhead (Go)")
 	fmt.Printf("Iterations: %d\n\n", iterations)
 
-	ackStr := ackCompact
+	ackStr := ackReply
 	violStr := violationJSON
 
 	fmt.Println("=== Ack response (hot path, ~99% of frames) ===")
 
 	// 1. String comparison (current fast path)
 	tCmp := bench("string comparison", func() {
-		is := (ackStr == ackCompact) || (ackStr == ackSpaced)
+		is := ackStr == ackReply
 		sink(is)
 	}, iterations)
 
@@ -93,9 +92,9 @@ func main() {
 	}, iterations)
 
 	// 5. Simulated CString → Go string (unsafe, like cgo does)
-	cBytes := []byte(ackCompact + "\x00")
+	cBytes := []byte(ackReply + "\x00")
 	cPtr := unsafe.Pointer(&cBytes[0])
-	tCgo := bench("C.GoString simulation (16 bytes)", func() {
+	tCgo := bench(fmt.Sprintf("C.GoString simulation (%d bytes)", len(ackReply)), func() {
 		// Simulate what cgo's C.GoString does: find null, copy bytes
 		p := (*[64]byte)(cPtr)
 		n := 0

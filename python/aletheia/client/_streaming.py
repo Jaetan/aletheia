@@ -207,10 +207,9 @@ class StreamingMixin(ClientHostState):
             "core_reason": core_reason,
         }
 
-    # Pre-encoded ack-response shapes — compact form from the binary FFI
-    # path; post-colon-space form from the JSON FFI path (what `json.dumps`
-    # emits by default).  Hoisted to a class const so the streaming hot
-    # path's membership test doesn't allocate a fresh 2-tuple per frame.
+    # The spellings of an acknowledgement: the kernel writes the spaced
+    # one, which is also what `json.dumps` emits by default, and a mock may
+    # queue the compact one.
     _ACK_RESPONSES = (b'{"status":"ack"}', b'{"status": "ack"}')
 
     def send_frame(  # pylint: disable=too-many-arguments  # noqa: PLR0913

@@ -258,9 +258,9 @@ func parseSuccessResponse(raw string) error {
 // the only status either can carry, and the Python and C++ decoders hold their
 // events to the same one.
 func parseEventAck(raw string) error {
-	// Almost every response is one of the two spellings of an acknowledgement,
-	// and comparing bytes is cheaper than parsing them.
-	if raw == ackCompact || raw == ackSpaced {
+	// Almost every response is the acknowledgement, and comparing bytes is
+	// cheaper than parsing them.
+	if raw == ackReply {
 		return nil
 	}
 	_, err := decodeResponse(raw, statusAck)
@@ -526,12 +526,8 @@ func uint128At(b []byte) Uint128 {
 // maxFormulaDepth bounds how deep a formula may nest.
 const maxFormulaDepth = 100
 
-// The two spellings of an acknowledgement: the kernel writes the compact one
-// and the mock backend the spaced one.
-const (
-	ackCompact = `{"status":"ack"}`
-	ackSpaced  = `{"status": "ack"}`
-)
+// ackReply is the kernel's acknowledgement, byte for byte.
+const ackReply = `{"status": "ack"}`
 
 // parseFrameResponse decodes the answer to one frame: an acknowledgement when
 // nothing happened, a batch of property events when something did, or a typed
@@ -539,7 +535,7 @@ const (
 // satisfaction reaches the caller beside a violation rather than behind it.
 func parseFrameResponse(raw string) (FrameResponse, error) {
 	// Fast path: byte-level check before JSON parsing.
-	if raw == ackCompact || raw == ackSpaced {
+	if raw == ackReply {
 		return Ack{}, nil
 	}
 

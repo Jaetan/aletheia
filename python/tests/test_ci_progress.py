@@ -170,6 +170,11 @@ def test_every_step_declaring_our_reports_runs_a_tool_that_makes_them(
         ("mutation testing", "⠦ 922/3688  🎉 922 🫥 0  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0", 0.25),
         ("mutation testing", "       [########------------------------] 19/76. 7ms", 0.25),
         ("mutation testing", "      KILLED INVERT_BITWISE at client.go:68:7", None),
+        ("mutation testing", "RUN TIMED OUT INVERT_BITWISE at client.go:68:7", None),
+        ("mutation testing", "     SKIPPED INVERT_BITWISE at client.go:68:7", None),
+        ("mutation testing", "     ERRORED INVERT_BITWISE at client.go:68:7", None),
+        ("mutation testing", "       FLAKY INVERT_BITWISE at client.go:68:7", None),
+        ("mutation testing", "175/700 · 0m30s · killed 175 · lived 0", 0.25),
         (
             "mutation testing",
             "caught   src/types.rs:198:51: replace / with % in Rational::reduced"

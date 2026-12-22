@@ -9,23 +9,23 @@ files' mutants alone, and the merge unions the shards back into the lane's
 verdict.
 
 The files are cut on their sizes, read from the tree, so nothing here is a
-list anyone keeps; the size stands for a file's share of the sweep, and over
-the census recorded when the cut was chosen, 763 mutants, it cut them 399 and
-364 where the census itself would cut 382 and 381.  The census is not what the cut is made on
-because the only census is gremlins' dry run, and a dry run ahead of a sweep
-leaves the package compiled in the build cache: gremlins times its coverage
-run to set every mutant's limit, so that run, then quicker than the
-mutants' own builds, stopped most of them before their tests ended.
+list anyone keeps and the cut waits on no run; a file's size stands for its
+share of the sweep.
 
-Each shard takes the census after its sweep instead, under the package's own
-configuration, and writes it beside its log with its own files.  The merge
-holds the shards to that census, file by file: every shard read the same
-census, the shards' files are disjoint and are the whole domain, and each
-shard swept exactly the census's mutants of its own files and none of anyone
-else's.  A shard whose configuration lost one of the package's own exclusions
-sweeps mutants the census does not carry, and one that excluded too much
-sweeps fewer than it does, so either refuses the merge; the C++ merge compares
-its union with a recorded total instead, its census costing a whole build.
+Each shard takes the package's census after its sweep, by a dry run under the
+package's own configuration, and writes it beside its report with its own
+files.  The merge holds the shards to that census, file by file: every shard
+read the same census, the shards' files are disjoint and are the whole domain,
+and each shard swept exactly the census's mutants of its own files and none of
+anyone else's.  A shard whose configuration lost one of the package's own
+exclusions sweeps mutants the census does not carry, and one that excluded too
+much sweeps fewer than it does, so either refuses the merge; the C++ merge
+compares its union with a recorded total instead, its census costing a whole
+build.
+
+Every figure is read from the JSON report each run writes
+(``tools/mutation_go_report.py``); what gremlins prints is kept as the lane's
+log, for a person.
 """
 
 from __future__ import annotations
@@ -36,17 +36,35 @@ import os
 import re
 import shutil
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, TypedDict, cast, get_args
+from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, TypedDict, cast
 
 import yaml
 
-from tools._common import CommandWord, EnvName, EnvValue, RelPath, git_ls_files
+from tools._common import (
+    CommandWord,
+    EnvName,
+    EnvValue,
+    RelPath,
+    find_executable,
+    git_ls_files,
+    run_capture,
+)
 from tools.mutation_cpp_slices import MutantCounts, Slice, partition
+from tools.mutation_go_report import (
+    GO_PACKAGE,
+    GoMutants,
+    PackageFile,
+    no_verdict,
+    read_gremlins_report,
+    spell_gremlins_report,
+    survivor_rows,
+)
 from tools.mutation_report import (
     ArtifactName,
     MutantCount,
     MutationReport,
     Observed,
+    load_spec,
     one_file,
 )
 
@@ -55,15 +73,14 @@ from aletheia.common_types import Prose
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
-# Shards the Go sweep is cut into.  Two, because the heaviest file holds two
-# fifths of the package's mutants, so no partition gets a shard under that
-# share, and two shards already put the lane below the other lanes' wall
-# clock, each further shard paying the job's setup again for less.
+    from tools.mutation_report import SurvivorKey
+
+# Shards the Go sweep is cut into.  Two, because two already put the lane below
+# the other lanes' wall clock, and each further shard pays the job's setup again
+# for less.
 GO_SHARDS = 2
 
-# The package gremlins sweeps, and the configuration file the lane names to it,
-# both repository-relative.
-GO_PACKAGE = "go/aletheia"
+# The configuration file the lane names to gremlins, repository-relative.
 GO_CONFIG = "go/.gremlins.yaml"
 
 GO_STAGE_ENV = "ALETHEIA_MUTATION_GO_STAGE"
@@ -81,24 +98,23 @@ ShardNumber = NewType("ShardNumber", int)
 # The name a report carries for its binding, ``go`` or one shard's ``go-1``.
 Binding = NewType("Binding", str)
 
-# A file of the package as gremlins names it, relative to the package.
-PackageFile = NewType("PackageFile", str)
-
 # A regular expression gremlins matches against a ``PackageFile``.
 FilePattern = NewType("FilePattern", str)
 
-# What a gremlins run printed, a dry run's listing or a sweep's verdicts.
+# What a gremlins run printed, which a person reads and the lane keeps.
 GremlinsLog = NewType("GremlinsLog", str)
-
-# The buckets of a gremlins tail, every mutant it made being in exactly one.
-GremlinsBucket = Literal["Killed", "Lived", "Not covered", "Timed out", "Not viable", "Skipped"]
-GREMLINS_BUCKETS: tuple[GremlinsBucket, ...] = get_args(GremlinsBucket)
 
 # A gremlins configuration file's text.
 GremlinsConfigText = NewType("GremlinsConfigText", str)
 
 # The log of a sweep of the whole package, or of the shards' sweeps merged.
 GO_RAW_LOG = ArtifactName("go.raw.txt")
+
+# The report of that sweep, or the shards' reports merged into one.
+GO_REPORT = ArtifactName("go-gremlins.json")
+
+# The report of the dry run a whole sweep takes its census by.
+GO_CENSUS = ArtifactName("go-census.json")
 
 # A run's wall clock in seconds, as the runner's summary records it.
 WallSeconds = NewType("WallSeconds", float)
@@ -132,7 +148,7 @@ class _GremlinsConfig(TypedDict, total=False):
 
 
 class ShardJson(TypedDict):
-    """What one shard writes beside its log, as JSON."""
+    """What one shard writes beside its report, as JSON."""
 
     shard: ShardNumber
     domain: list[RelPath]
@@ -140,23 +156,24 @@ class ShardJson(TypedDict):
     census: MutantCounts
 
 
-# A mutant a dry run lists, and one a sweep reported: the verdict, the
-# mutator, and the file, named relative to the package as gremlins names it.
-_DRY_MUTANT = re.compile(r"^\s*(?:RUNNABLE|NOT COVERED) \w+ at ([\w.]+\.go):\d+:\d+", re.MULTILINE)
-_SWEPT_MUTANT = re.compile(
-    r"^\s*(?:KILLED|LIVED|TIMED OUT|NOT COVERED|NOT VIABLE) \w+ at ([\w.]+\.go):\d+:\d+",
-    re.MULTILINE,
-)
-
-
 def shard_record_name(number: ShardNumber) -> ArtifactName:
-    """Name the file a shard writes its record to, beside its log."""
+    """Name the file a shard writes its record to, beside its report."""
     return ArtifactName(f"go-shard-{number}.json")
 
 
 def shard_log_name(number: ShardNumber) -> ArtifactName:
     """Name the file a shard writes its sweep's log to."""
     return ArtifactName(f"{shard_binding(number)}.raw.txt")
+
+
+def shard_report_name(number: ShardNumber) -> ArtifactName:
+    """Name the report gremlins writes of a shard's sweep."""
+    return ArtifactName(f"go-gremlins-{number}.json")
+
+
+def shard_census_name(number: ShardNumber) -> ArtifactName:
+    """Name the report gremlins writes of the dry run a shard takes its census by."""
+    return ArtifactName(f"go-census-{number}.json")
 
 
 def shard_binding(number: ShardNumber) -> Binding:
@@ -188,34 +205,83 @@ def go_stage() -> ShardNumber | Literal["merge"] | None:
     return ShardNumber(int(stage))
 
 
-# What every variable gremlins reads a setting from begins with: viper reads the
-# setting's key, and each key above it, upper-cased after it, its dots and dashes
-# as underscores.
+# What every variable gremlins reads a setting from begins with: the setting's key
+# follows it, upper-cased, its dots and dashes as underscores.
 GREMLINS_SETTING_PREFIX = "GREMLINS_"
 
 
-def gremlins_command(gremlins: Path, tree: Path, *flags: Literal["--dry-run"]) -> list[CommandWord]:
-    """Spell gremlins' sweep of the package in ``tree``, reading that tree's configuration alone.
+def gremlins_command(
+    gremlins: Path, tree: Path, report: Path, *flags: Literal["--dry-run"]
+) -> list[CommandWord]:
+    """Spell gremlins' run over the package in ``tree``, reading that tree's configuration alone.
 
     Without ``--config``, gremlins reads the first ``.gremlins`` file, bare or
     with an extension viper reads, in ``/etc/gremlins``,
     ``$XDG_CONFIG_HOME/gremlins/gremlins``, ``~/.gremlins``, the module root
-    and the working directory, so one at home replaces the tree's whole, and
-    runs on its defaults past one its reader refuses.  Named, the file is read
-    or gremlins stops before it sweeps.  A shard writes its configuration to
-    the same path in its tree.
+    and the working directory, so one at home replaces the tree's whole.  A
+    shard writes its configuration to the same path in its tree.  What the run
+    finds is written to ``report``.
     """
-    words = [str(gremlins), "unleash", "--config", str(tree / GO_CONFIG), *flags, "./aletheia"]
+    words = [
+        *(str(gremlins), "unleash", "--config", str(tree / GO_CONFIG)),
+        *("--output", str(report), *flags, "./aletheia"),
+    ]
     return [CommandWord(word) for word in words]
+
+
+# gremlins' module, and the command of it the lane runs.
+GREMLINS_MODULE = "github.com/go-gremlins/gremlins"
+
+# A release of gremlins, as the record pins it: no leading ``v``.
+GremlinsVersion = NewType("GremlinsVersion", str)
+
+# What ``go version -m`` prints of a binary, the module it was built from among it.
+BuildInfo = NewType("BuildInfo", str)
+_BUILT_FROM = re.compile(rf"^\s*mod\s+{re.escape(GREMLINS_MODULE)}\s+v(\S+)", re.MULTILINE)
+
+
+def gremlins_version(info: BuildInfo) -> GremlinsVersion | None:
+    """Read the release a gremlins binary was built from, or None where it is not one.
+
+    Go records it in the binary.  gremlins' own ``--version`` prints ``dev``
+    for a binary ``go install`` built, whatever its release.
+    """
+    match = _BUILT_FROM.search(info)
+    return GremlinsVersion(match.group(1)) if match else None
+
+
+def pinned_gremlins() -> GremlinsVersion | None:
+    """Read the gremlins release the record pins, or None where it pins none."""
+    version = load_spec().get("bindings", {}).get("go", {}).get("version")
+    return None if version is None else GremlinsVersion(version)
+
+
+def check_gremlins(pinned: GremlinsVersion | None) -> Path | Prose:
+    """Return gremlins' path when it is installed at ``pinned``, else why it is not."""
+    if pinned is None:
+        return Prose("docs/MUTATION_BENCH.yaml pins no gremlins release")
+    install = f"go install {GREMLINS_MODULE}/cmd/gremlins@v{pinned}"
+    try:
+        go = find_executable("go")
+        gremlins = find_executable("gremlins")
+    except RuntimeError as exc:
+        return Prose(f"{exc}; gremlins is installed by `{install}`")
+    info = run_capture([go, "version", "-m", gremlins])
+    found = gremlins_version(BuildInfo(info.stdout))
+    if found != pinned:
+        return Prose(
+            f"gremlins {found or 'of no release'} is installed where the record pins {pinned}: "
+            + f"`{install}`"
+        )
+    return Path(gremlins)
 
 
 def without_gremlins_settings(caller: Mapping[EnvName, EnvValue]) -> dict[EnvName, EnvValue]:
     """Return the caller's environment without a variable gremlins reads a setting from.
 
-    gremlins reads such a variable ahead of its configuration file, and reads
-    a mutator's ``ENABLED`` key as a boolean only when it is one, which text
-    from the environment never is: any non-empty value, ``true`` included,
-    turns the kind off.  The tests gremlins runs inherit the rest.
+    gremlins reads such a variable ahead of its configuration file, so one
+    left in the caller's shell turns a mutator off, or moves a time limit, in
+    place of what the tree says.  The tests gremlins runs inherit the rest.
     """
     return {
         name: value
@@ -272,21 +338,9 @@ def shard_domain(repo_root: Path, config_path: Path) -> list[RelPath]:
     )
 
 
-def _counted(names: Iterable[PackageFile]) -> MutantCounts:
-    counts: collections.Counter[RelPath] = collections.Counter(
-        RelPath(f"{GO_PACKAGE}/{name}") for name in names
-    )
-    return dict(counts)
-
-
-def dry_run_census(log: GremlinsLog) -> MutantCounts:
-    """Count the mutants a dry run of the package lists, by file: runnable and not covered alike."""
-    return _counted(_DRY_MUTANT.findall(log))
-
-
-def swept_counts(log: GremlinsLog) -> MutantCounts:
-    """Count the mutants a sweep reported, by file, whatever their verdict."""
-    return _counted(_SWEPT_MUTANT.findall(log))
+def mutants_by_file(mutants: GoMutants) -> MutantCounts:
+    """Count a report's mutants by file, whatever became of them."""
+    return dict(collections.Counter(RelPath(f"{GO_PACKAGE}/{mutant.file}") for mutant in mutants))
 
 
 def shard_files(repo_root: Path, domain: Sequence[RelPath], number: ShardNumber) -> Slice:
@@ -322,7 +376,7 @@ def shard_config_text(
 
 
 class ShardRecord(NamedTuple):
-    """What a shard wrote beside its log: the census taken after its sweep, its domain and files."""
+    """What a shard wrote beside its report: the census, its domain and its files."""
 
     number: ShardNumber
     domain: tuple[RelPath, ...]
@@ -352,16 +406,17 @@ class ShardRecord(NamedTuple):
 class ShardCut(NamedTuple):
     """One shard's part of the package, cut before its sweep, and the configuration to restore."""
 
+    number: ShardNumber
     domain: tuple[RelPath, ...]
     files: Slice
     package_config: GremlinsConfigText
 
 
 class ShardSweep(NamedTuple):
-    """One shard's contribution to the merge: its record and its sweep's log."""
+    """One shard's contribution to the merge: its record and the mutants it swept."""
 
     record: ShardRecord
-    log: GremlinsLog
+    mutants: GoMutants
 
 
 def merge_refusal(shards: Sequence[ShardSweep]) -> Prose | None:
@@ -414,17 +469,31 @@ def _sweep_refusal(shards: Sequence[ShardSweep]) -> Prose | None:
     census = shards[0].record.census
     for shard in shards:
         wanted = {path: census[path] for path in shard.record.files if census.get(path)}
-        swept = swept_counts(shard.log)
-        if swept != wanted:
-            diff = sorted(
-                f"{path}: swept {swept.get(path, 0)}, census {wanted.get(path, 0)}"
-                for path in set(swept) | set(wanted)
-                if swept.get(path, 0) != wanted.get(path, 0)
-            )
-            return Prose(
-                f"Go shard {shard.record.number} did not sweep its census: " + "; ".join(diff)
-            )
+        off = _off_census(shard.mutants, wanted)
+        if off is not None:
+            return Prose(f"Go shard {shard.record.number} did not sweep its census: {off}")
     return None
+
+
+def _off_census(mutants: GoMutants, wanted: MutantCounts) -> Prose | None:
+    """Name each file a sweep made another count of mutants in than ``wanted``, None without one."""
+    swept = mutants_by_file(mutants)
+    off = sorted(
+        f"{path}: swept {swept.get(path, 0)}, census {wanted.get(path, 0)}"
+        for path in set(swept) | set(wanted)
+        if swept.get(path, 0) != wanted.get(path, 0)
+    )
+    return Prose("; ".join(off)) if off else None
+
+
+def held_to_census(mutants: GoMutants | Prose, census: GoMutants) -> GoMutants | Prose:
+    """Return a whole sweep's mutants, or why they are not those the census lists by file."""
+    if not isinstance(mutants, tuple):
+        return mutants
+    off = _off_census(mutants, mutants_by_file(census))
+    if off is None:
+        return mutants
+    return Prose(f"the sweep is off the census taken after it: {off}")
 
 
 def shards_elapsed(shards_dir: Path, commit: ShortSha) -> ShardElapsed | Prose:
@@ -467,45 +536,45 @@ def go_refusal(
     return MutationReport(binding, "gremlins", 0, 0, log, error=error)
 
 
-def parse_gremlins_summary(
-    raw: GremlinsLog, where: Prose, binding: Binding = GO_LANE
+def sweep_report(
+    mutants: GoMutants | Prose, log: GremlinsLog, binding: Binding = GO_LANE
 ) -> MutationReport:
-    """Read a gremlins run's tail summary into a report.
+    """Report what a sweep's mutants come to, or why it gives no verdict.
 
-    Separate from the run so the drift gate can be shown to refuse a recorded
-    sweep that timed out without one having to be reproduced.  The tail is::
-
-        Killed: N, Lived: N, Not covered: N
-        Timed out: N, Not viable: N, Skipped: N
-        Test efficacy: P.PP%
-        Mutator coverage: P.PP%
+    A sweep whose report cannot be read, one that made no mutant, and one with
+    a mutant no figure of the record counts (``no_verdict``) give none.  A
+    mutant that timed out is neither killed nor survived, whether its build or
+    its tests used the time up, and one that was not covered or not viable is
+    neither as well, so each is counted apart and ``generated`` is every
+    mutant the sweep made.
     """
-    killed_m = re.search(r"Killed:\s*(\d+)", raw)
-    survived_m = re.search(r"Lived:\s*(\d+)", raw)
-    timeout_m = re.search(r"Timed out:\s*(\d+)", raw)
-    if not (killed_m and survived_m):
-        return go_refusal(
-            binding,
-            Prose(f"could not parse gremlins summary (see {binding}.raw.txt; {where})"),
-            raw,
-        )
-    # gremlins' "Not covered" mutants are on lines no test reaches; they do not
-    # contribute to the killed/lived split, so total_mutants = killed + survived.
-    # Every mutant it made is in one of the tail's six buckets, and a tail
-    # missing one reports no count of them.
-    buckets = [re.search(rf"{bucket}:\s*(\d+)", raw) for bucket in GREMLINS_BUCKETS]
-    generated = sum(int(found.group(1)) for found in buckets if found is not None)
+    if not isinstance(mutants, tuple):
+        return go_refusal(binding, mutants, log)
+    if not mutants:
+        return go_refusal(binding, Prose("gremlins made no mutant"), log)
+    refused = no_verdict(mutants)
+    if refused is not None:
+        return go_refusal(binding, refused, log)
+    of = collections.Counter(mutant.status for mutant in mutants)
     return MutationReport(
         binding,
         "gremlins",
-        int(killed_m.group(1)),
-        int(survived_m.group(1)),
-        raw,
+        of["KILLED"],
+        of["LIVED"],
+        log,
         observed=Observed(
-            timeouts=int(timeout_m.group(1)) if timeout_m else None,
-            generated=MutantCount(generated) if None not in buckets else None,
+            timeouts=of["TIMED OUT"] + of["RUN TIMED OUT"],
+            generated=MutantCount(len(mutants)),
+            not_covered=MutantCount(of["NOT COVERED"]),
+            mutated_files=frozenset(mutants_by_file(mutants)),
         ),
     )
+
+
+def go_survivor_rows(artifact_dir: Path) -> collections.Counter[SurvivorKey] | None:
+    """Read the Go sweep's survivor rows from its report, if it left one that reads."""
+    mutants = read_gremlins_report(artifact_dir / GO_REPORT)
+    return survivor_rows(mutants) if isinstance(mutants, tuple) else None
 
 
 def cut_go_shard(tree: Path, number: ShardNumber) -> ShardCut:
@@ -516,62 +585,51 @@ def cut_go_shard(tree: Path, number: ShardNumber) -> ShardCut:
     files = shard_files(tree, domain, number)
     held_out = [path for path in domain if path not in files]
     _ = config.write_text(shard_config_text(config, held_out, number), encoding="utf-8")
-    return ShardCut(domain, files, package_config)
+    return ShardCut(number, domain, files, package_config)
 
 
-def record_go_shard(
-    number: ShardNumber, cut: ShardCut, census_log: GremlinsLog, artifact_dir: Path
-) -> Prose | None:
-    """Write a shard's record beside its log, from the census taken after its sweep.
-
-    Returns the lines that open the shard's log, or None where the census is
-    empty, a dry run that listed nothing being one that did not run.
-    """
-    census = dry_run_census(census_log)
-    if not census:
-        return None
-    record = ShardRecord(number, cut.domain, cut.files, census)
-    _ = (artifact_dir / shard_record_name(number)).write_text(
+def record_go_shard(cut: ShardCut, census: GoMutants, artifact_dir: Path) -> Prose:
+    """Write a shard's record beside its report, and return the lines that open its log."""
+    counts = mutants_by_file(census)
+    record = ShardRecord(cut.number, cut.domain, cut.files, counts)
+    _ = (artifact_dir / shard_record_name(cut.number)).write_text(
         json.dumps(record.to_json(), indent=2)
     )
-    carried = sum(census.get(path, 0) for path in cut.files)
+    carried = sum(counts.get(path, 0) for path in cut.files)
     return Prose(
-        f"=== Go shard {number} of {GO_SHARDS}: {len(cut.files)} files, {carried} of "
-        + f"{sum(census.values())} mutants ===\n"
+        f"=== Go shard {cut.number} of {GO_SHARDS}: {len(cut.files)} files, {carried} of "
+        + f"{len(census)} mutants ===\n"
         + "".join(f"  {path}\n" for path in cut.files)
     )
 
 
 def _read_go_shard(
     shards_dir: Path, artifact_dir: Path, number: ShardNumber
-) -> tuple[ShardSweep, MutationReport] | Prose:
-    """Copy one shard's record and log beside the merge and read them, or say what is wrong."""
-    record_path = one_file(shards_dir, shard_record_name(number))
-    if not isinstance(record_path, Path):
-        return record_path
-    log_path = one_file(shards_dir, shard_log_name(number))
-    if not isinstance(log_path, Path):
-        return log_path
-    _ = shutil.copyfile(record_path, artifact_dir / record_path.name)
-    _ = shutil.copyfile(log_path, artifact_dir / log_path.name)
-    document = cast("ShardJson", json.loads(record_path.read_text(encoding="utf-8")))
-    log = GremlinsLog(log_path.read_text(encoding="utf-8"))
-    report = parse_gremlins_summary(log, Prose(f"shard {number}"), shard_binding(number))
-    if report.error:
-        return Prose(report.error)
-    return ShardSweep(ShardRecord.from_json(document), log), report
+) -> tuple[ShardSweep, GremlinsLog] | Prose:
+    """Copy a shard's record, report and log beside the merge and read them, or say what's wrong."""
+    for name in (shard_record_name(number), shard_report_name(number), shard_log_name(number)):
+        found = one_file(shards_dir, name)
+        if not isinstance(found, Path):
+            return found
+        _ = shutil.copyfile(found, artifact_dir / name)
+    mutants = read_gremlins_report(artifact_dir / shard_report_name(number))
+    if not isinstance(mutants, tuple):
+        return mutants
+    record = (artifact_dir / shard_record_name(number)).read_text(encoding="utf-8")
+    log = (artifact_dir / shard_log_name(number)).read_text(encoding="utf-8")
+    document = cast("ShardJson", json.loads(record))
+    return ShardSweep(ShardRecord.from_json(document), mutants), GremlinsLog(log)
 
 
 def merge_go_shards(artifact_dir: Path, commit: ShortSha) -> MutationReport:
     """Merge the shards' sweeps found under the directory ``GO_SHARDS_ENV`` names.
 
-    Each shard's record and log are wanted exactly once under that directory,
-    wherever the download put them, and the shards must add up to the census
-    they took after their sweeps (``merge_refusal``): the merge holds them to
-    no recorded total, the census being what the dry run measured.  The merged
-    report is the lane's ``go`` report, its counts the shards' sums and its
-    log every shard's log, so the drift gate reads its survivors and its
-    not-covered mutants as it reads a whole sweep's.
+    Each shard's record, report and log are wanted exactly once under that
+    directory, wherever the download put them, and the shards must add up to
+    the census they took after their sweeps (``merge_refusal``): the merge
+    holds them to no recorded total, the census being what the dry run
+    measured.  The shards' mutants are written as one report where a whole
+    sweep's would be, so the lane's verdict is read from either alike.
     """
     shards_env = os.environ.get(GO_SHARDS_ENV, "")
     if not shards_env:
@@ -582,13 +640,13 @@ def merge_go_shards(artifact_dir: Path, commit: ShortSha) -> MutationReport:
     shards_dir = Path(shards_env)
     raw = f"=== merge of the Go shards under {shards_dir} ===\n"
     sweeps: list[ShardSweep] = []
-    reports: list[MutationReport] = []
+    logs: list[GremlinsLog] = []
     for number in (ShardNumber(n) for n in range(1, GO_SHARDS + 1)):
         read = _read_go_shard(shards_dir, artifact_dir, number)
         if not isinstance(read, tuple):
             return go_refusal(GO_LANE, read, GremlinsLog(raw + read + "\n"))
         sweeps.append(read[0])
-        reports.append(read[1])
+        logs.append(read[1])
     refusal = merge_refusal(sweeps)
     if refusal is not None:
         return go_refusal(GO_LANE, refusal, GremlinsLog(raw + refusal + "\n"))
@@ -596,34 +654,11 @@ def merge_go_shards(artifact_dir: Path, commit: ShortSha) -> MutationReport:
     if not isinstance(elapsed, dict):
         return go_refusal(GO_LANE, elapsed, GremlinsLog(raw + elapsed + "\n"))
     _ = (artifact_dir / GO_SHARDS_REPORT).write_text(json.dumps(elapsed, indent=2))
-    killed = sum(report.killed for report in reports)
-    lived = sum(report.survived for report in reports)
-    timed_out = sum(report.observed.timeouts or 0 for report in reports)
-    rest = {
-        name: sum(_bucket(sweep.log, name) for sweep in sweeps)
-        for name in ("Not covered", "Not viable", "Skipped")
-    }
-    # The merged figures open the log, in gremlins' own words, so a reader
-    # taking the first summary line reads the lane's and not one shard's.
-    raw += f"Killed: {killed}, Lived: {lived}, Not covered: {rest['Not covered']}\n"
-    raw += f"Timed out: {timed_out}, Not viable: {rest['Not viable']}, Skipped: {rest['Skipped']}\n"
-    raw += "".join(f"{shard} swept in {secs}s\n" for shard, secs in elapsed.items())
-    raw += "".join(sweep.log for sweep in sweeps)
-    _ = (artifact_dir / GO_RAW_LOG).write_text(raw)
-    return MutationReport(
-        "go",
-        "gremlins",
-        killed,
-        lived,
-        raw,
-        observed=Observed(
-            timeouts=timed_out,
-            generated=MutantCount(killed + lived + timed_out + sum(rest.values())),
-        ),
+    mutants = tuple(mutant for sweep in sweeps for mutant in sweep.mutants)
+    _ = (artifact_dir / GO_REPORT).write_text(
+        json.dumps(spell_gremlins_report(mutants), indent=2), encoding="utf-8"
     )
-
-
-def _bucket(log: GremlinsLog, name: GremlinsBucket) -> MutantCount:
-    """Read one bucket's count from a sweep's summary, none where the summary has no such line."""
-    found = re.search(rf"{name}:\s*(\d+)", log)
-    return MutantCount(int(found.group(1)) if found else 0)
+    raw += "".join(f"{shard} swept in {secs}s\n" for shard, secs in elapsed.items())
+    raw += "".join(logs)
+    _ = (artifact_dir / GO_RAW_LOG).write_text(raw)
+    return sweep_report(mutants, GremlinsLog(raw))
