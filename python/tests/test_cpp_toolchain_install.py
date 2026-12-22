@@ -32,8 +32,18 @@ from typing import NamedTuple, NewType, TypedDict, cast
 
 import pytest
 import yaml
+from _toolchain_rows import (
+    CHECK,
+    INSTALL,
+    ArchivePackage,
+    PackageList,
+    toolchain_key,
+    toolchain_rows,
+)
+from _workflows import CacheKey
 
 from tools._common import CommandWord, find_executable, run_capture
+from tools._toolchain_pins import SourcePackage, UpstreamVersion
 
 from aletheia.common_types import ExitStatus, Prose
 
@@ -44,9 +54,7 @@ IfExpression = NewType("IfExpression", str)
 CachePath = NewType("CachePath", str)
 JobName = NewType("JobName", str)
 CronSpec = NewType("CronSpec", str)
-# A source package, the upstream version of its build, and a line of dpkg-query's answer.
-SourcePackage = NewType("SourcePackage", str)
-UpstreamVersion = NewType("UpstreamVersion", str)
+# A line of dpkg-query's answer.
 QueryLine = NewType("QueryLine", str)
 # A binding's word, as a workflow's matrix names it.
 BindingWord = NewType("BindingWord", str)
@@ -63,16 +71,11 @@ class _With(TypedDict, total=False):
 _Step = TypedDict(
     "_Step", {"uses": ActionRef, "run": ShellText, "if": IfExpression, "with": _With}, total=False
 )
-# A cache step's key, a package as an archive names it, a source file under
-# /etc/apt/sources.list.d/, and a line a stand-in program logs.
-CacheKey = NewType("CacheKey", str)
-ArchivePackage = NewType("ArchivePackage", str)
+# A source file under /etc/apt/sources.list.d/, and a line a stand-in program logs.
 SourceFile = NewType("SourceFile", str)
 CallLine = NewType("CallLine", str)
 # Where in a step's shell text something starts, -1 where it is absent.
 TextOffset = NewType("TextOffset", int)
-# The packages one install names, in its order.
-type _PackageList = tuple[ArchivePackage, ...]
 
 
 class _Job(TypedDict, total=False):
@@ -118,7 +121,6 @@ _APT_CALL = "cpp/toolchain/apt_without_toolchain.sh"
 _DOCKERFILE = _REPO / "Dockerfile.runtime"
 # The directory the toolchain's packages are cached in, as every workflow names it.
 _CACHE = CachePath("~/llvm-cache")
-_INSTALL = re.compile(r"cpp/toolchain/install\.sh ~/llvm-cache( [a-z0-9.+-]+)+")
 # The scheduled job that installs from an empty directory instead of the cache.
 _COLD_WORKFLOW = "bundle-validation.yml"
 _COLD_JOB = JobName(f"{_COLD_WORKFLOW}:release-replay")
@@ -146,6 +148,8 @@ _BINDING_SIDE = re.compile(r"(?P<rest>.+) && matrix\.binding (?P<side>==|!=) '(?
 # What fetches a signing key: the PPA helper, a keyserver, a key URL.
 _FETCHES_A_KEY = ("add-apt-repository", "keyserver", "gpg.key")
 _SOURCE_LINE = re.compile(r'"(deb [^"]+)"')
+# The C++ standard library's development package, one per GCC release.
+_LIBRARY = re.compile(r"libstdc\+\+-\d+-dev")
 _KEYS_COPIED = (
     "COPY cpp/toolchain/apt.llvm.org.asc cpp/toolchain/ubuntu-toolchain-r.asc"
     " /etc/apt/trusted.gpg.d/"
@@ -252,16 +256,16 @@ def test_every_toolchain_install_names_one_key_and_one_list() -> None:
     from an empty directory names too.
     """
     keys: set[CacheKey] = set()
-    lists: set[_PackageList] = set()
+    lists: set[PackageList] = set()
     for job in _jobs():
         for step in job.steps:
             run = step.get("run", "").strip()
-            if _INSTALL.fullmatch(run) or _COLD_INSTALL.fullmatch(run):
+            if INSTALL.fullmatch(run) or _COLD_INSTALL.fullmatch(run):
                 lists.add(tuple(ArchivePackage(word) for word in run.split()[2:]))
             if _caches_the_toolchain(step):
                 keys.add(step.get("with", {}).get("key", CacheKey("")))
-    assert len(keys) == 1, sorted(keys)
     assert len(lists) == 1, sorted(lists)
+    assert keys == {toolchain_key(installed) for installed in lists}, sorted(keys)
 
 
 def test_every_toolchain_cache_is_installed_by_the_script_under_its_condition() -> None:
@@ -275,7 +279,7 @@ def test_every_toolchain_cache_is_installed_by_the_script_under_its_condition() 
             if not _caches_the_toolchain(step):
                 continue
             install = job.steps[at + 1]
-            assert _INSTALL.fullmatch(install.get("run", "").strip()), job.label
+            assert INSTALL.fullmatch(install.get("run", "").strip()), job.label
             assert install.get("if") == step.get("if"), job.label
             installs += 1
     assert installs > 0
@@ -321,7 +325,7 @@ def test_every_job_building_the_shim_installs_its_c_compiler_first() -> None:
             installs = [
                 earlier
                 for earlier in job.steps[:at]
-                if _INSTALL.fullmatch(earlier.get("run", "").strip())
+                if INSTALL.fullmatch(earlier.get("run", "").strip())
                 and compiler in earlier.get("run", "").split()
             ]
             assert _runs_whenever(installs, step), f"{job.label}: {step.get('name', '')}"
@@ -354,7 +358,7 @@ def test_every_toolchain_install_brings_the_builds_the_upstream_check_holds() ->
     for job in _jobs():
         for step in job.steps:
             run = step.get("run", "").strip()
-            if _INSTALL.fullmatch(run) or _COLD_INSTALL.fullmatch(run):
+            if INSTALL.fullmatch(run) or _COLD_INSTALL.fullmatch(run):
                 assert "libstdc++-15-dev" in run.split(), f"{job.label}: {run}"
                 installs += 1
     assert installs > 0
@@ -385,25 +389,33 @@ def test_the_image_trusts_the_script_keys_and_names_its_sources() -> None:
     assert set(_SOURCE_LINE.findall(image)) == sources
 
 
-_CHECK = _REPO / "cpp" / "toolchain" / "check_upstream.sh"
-# A row of the check: a source package and the upstream version it records.
-_ROW = re.compile(r'"([a-z][a-z0-9.+-]*) ([0-9][0-9A-Za-z.+-]*)"')
+def _libraries(text: ShellText) -> set[ArchivePackage]:
+    """Return each C++ standard library package ``text`` names."""
+    return {ArchivePackage(match[0]) for match in _LIBRARY.finditer(text)}
+
+
+def test_the_image_builds_against_the_library_the_workflows_install() -> None:
+    """The verify stage installs the one libstdc++ every toolchain install names, and no other.
+
+    A stage on another release accepts C++ source the workflows' builds refuse,
+    or refuses source they accept.
+    """
+    installed: set[ArchivePackage] = set()
+    for job in _jobs():
+        for step in job.steps:
+            run = step.get("run", ShellText("")).strip()
+            if INSTALL.fullmatch(run) or _COLD_INSTALL.fullmatch(run):
+                installed |= _libraries(ShellText(run))
+    assert len(installed) == 1, sorted(installed)
+    assert _libraries(ShellText(_DOCKERFILE.read_text(encoding="utf-8"))) == installed
+
+
 _CHECK_COPIED = "COPY cpp/toolchain/check_upstream.sh /usr/local/bin/"
 _CHECK_RUN = "    check_upstream.sh && \\\n"
 _LLVM = SourcePackage("llvm-toolchain-23")
 _LIBSTDCXX = SourcePackage("gcc-15")
 _RUNTIME = SourcePackage("gcc-16")
 _A_SHELL_READS_THE_ANSWER = "only bash and awk answer what the check makes of dpkg-query's lines"
-
-
-def _rows() -> dict[SourcePackage, UpstreamVersion]:
-    """Return each source package the check records, with its upstream version."""
-    (line,) = (
-        line
-        for line in _CHECK.read_text(encoding="utf-8").splitlines()
-        if line.startswith("for entry in ")
-    )
-    return {SourcePackage(source): UpstreamVersion(ver) for source, ver in _ROW.findall(line)}
 
 
 def _moved(upstream: UpstreamVersion) -> UpstreamVersion:
@@ -426,19 +438,19 @@ def _check(tmp_path: Path, answer: list[QueryLine]) -> _Checked:
     _ = query.write_text(f"#!/bin/sh\nexec cat '{lines}'\n", encoding="utf-8")
     query.chmod(0o755)
     env = os.environ | {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
-    result = run_capture([find_executable("bash"), str(_CHECK)], env=env)
+    result = run_capture([find_executable("bash"), str(CHECK)], env=env)
     return _Checked(ExitStatus(result.returncode), Prose(result.stderr))
 
 
 def test_the_check_records_each_source_of_the_toolchain() -> None:
     """The rows name LLVM, the libstdc++ 15 the workflows take, and the runtime it runs on."""
-    assert sorted(_rows()) == sorted([_LLVM, _LIBSTDCXX, _RUNTIME])
+    assert sorted(toolchain_rows()) == sorted([_LLVM, _LIBSTDCXX, _RUNTIME])
 
 
 @pytest.mark.process(_A_SHELL_READS_THE_ANSWER)
 def test_a_rebuild_of_each_recorded_upstream_passes(tmp_path: Path) -> None:
     """A snapshot suffix after ``~`` is no new upstream, and an unrecorded source is not read."""
-    rows = _rows()
+    rows = toolchain_rows()
     answer = [
         QueryLine(f"installed {_LLVM} {rows[_LLVM]}~++20260919103626+4b1925210476"),
         QueryLine(f"installed {_LLVM} {rows[_LLVM]}~++20260919103626+4b1925210476"),
@@ -451,7 +463,7 @@ def test_a_rebuild_of_each_recorded_upstream_passes(tmp_path: Path) -> None:
 @pytest.mark.process(_A_SHELL_READS_THE_ANSWER)
 def test_every_new_upstream_is_refused_naming_it(tmp_path: Path) -> None:
     """Each source installed at another upstream is named with what was found."""
-    rows = _rows()
+    rows = toolchain_rows()
     moved = rows | {_LLVM: _moved(rows[_LLVM]), _LIBSTDCXX: _moved(rows[_LIBSTDCXX])}
     checked = _check(tmp_path, _answer(moved))
     assert checked.status == 1
@@ -466,7 +478,7 @@ def test_every_new_upstream_is_refused_naming_it(tmp_path: Path) -> None:
 @pytest.mark.process(_A_SHELL_READS_THE_ANSWER)
 def test_a_recorded_source_with_nothing_installed_is_refused(tmp_path: Path) -> None:
     """A runtime taken from another source leaves the recorded one with no installed package."""
-    rows = _rows()
+    rows = toolchain_rows()
     answer = _answer({source: upstream for source, upstream in rows.items() if source != _RUNTIME})
     checked = _check(tmp_path, [*answer, QueryLine("installed gcc-17 17-20261001")])
     assert checked.status == 1
@@ -482,7 +494,7 @@ def test_two_upstreams_of_one_source_are_refused_naming_both(tmp_path: Path) -> 
 
     The annotation names both.
     """
-    rows = _rows()
+    rows = toolchain_rows()
     later = _moved(rows[_RUNTIME])
     answer = [*_answer(rows), QueryLine(f"installed {_RUNTIME} {later}")]
     checked = _check(tmp_path, answer)
@@ -497,7 +509,7 @@ def test_two_upstreams_of_one_source_are_refused_naming_both(tmp_path: Path) -> 
 @pytest.mark.process(_A_SHELL_READS_THE_ANSWER)
 def test_a_package_dpkg_does_not_hold_installed_is_not_read(tmp_path: Path) -> None:
     """dpkg-query lists removed packages too; one left at another upstream is no toolchain."""
-    rows = _rows()
+    rows = toolchain_rows()
     leftover = QueryLine(f"config-files {_LIBSTDCXX} {_moved(rows[_LIBSTDCXX])}")
     assert _check(tmp_path, [*_answer(rows), leftover]) == (0, "")
 

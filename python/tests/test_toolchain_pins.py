@@ -37,6 +37,8 @@ JobName = NewType("JobName", str)
 Reported = NewType("Reported", str)
 Component = NewType("Component", str)
 ToolchainText = NewType("ToolchainText", str)
+# How many LLVM rows a check's loop records.
+RowCount = NewType("RowCount", int)
 # A setup-go input's name and value.
 InputName = NewType("InputName", str)
 InputValue = NewType("InputValue", str)
@@ -309,15 +311,89 @@ def test_a_clang_of_another_upstream_is_reported_not_refused(
     )
 
 
+@pytest.mark.parametrize(
+    "named",
+    [pytest.param(Prose("stable"), id="a word"), pytest.param(Prose("1.27"), id="two numbers")],
+)
 def test_an_unreadable_pin_exits_2(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[Prose]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[Prose],
+    named: Prose,
 ) -> None:
-    """A .go-version naming no release leaves nothing to compare with."""
+    """A .go-version naming no release, three numbers, leaves nothing to compare with."""
     bad = tmp_path / ".go-version"
-    _ = bad.write_text("stable\n", encoding="utf-8")
+    _ = bad.write_text(f"{named}\n", encoding="utf-8")
     monkeypatch.setattr(pins, "GO_PIN", bad)
     assert pins.main([]) == 2
-    assert "names no Go release" in capsys.readouterr().out
+    assert capsys.readouterr().out == (
+        f"check-toolchain-pins: .go-version names no Go release: {named!r}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "toolchain",
+    [
+        pytest.param(ToolchainText("[toolchain\n"), id="no-toml"),
+        pytest.param(ToolchainText('toolchain = "4.5.6"\n'), id="no-table"),
+        pytest.param(ToolchainText('[toolchain]\nprofile = "minimal"\n'), id="no-channel"),
+        pytest.param(ToolchainText("[toolchain]\nchannel = 456\n"), id="channel-not-text"),
+        pytest.param(
+            ToolchainText('[toolchain]\nchannel = "stable"\n'), id="channel-not-a-release"
+        ),
+    ],
+)
+def test_a_toolchain_file_naming_no_rust_release_exits_2_saying_so(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[Prose],
+    toolchain: ToolchainText,
+) -> None:
+    """Whatever keeps rust-toolchain.toml from naming a release, the gate says so in one message."""
+    bad = tmp_path / "rust-toolchain.toml"
+    _ = bad.write_text(toolchain, encoding="utf-8")
+    monkeypatch.setattr(pins, "RUST_PIN", bad)
+    assert pins.main([]) == 2
+    assert capsys.readouterr().out == (
+        "check-toolchain-pins: rust-toolchain.toml names no Rust release as its channel\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("check", "count"),
+    [
+        pytest.param(Prose('for entry in "gcc-15 15.2.0"; do\n'), RowCount(0), id="none"),
+        pytest.param(
+            Prose('for entry in "llvm-toolchain-23 7.8.9" "llvm-toolchain-23 7.9.0"; do\n'),
+            RowCount(2),
+            id="two",
+        ),
+        pytest.param(
+            Prose('# "llvm-toolchain-23 7.8.9"\nfor entry in "gcc-15 15.2.0"; do\n'),
+            RowCount(0),
+            id="outside-the-loop",
+        ),
+    ],
+)
+def test_a_check_recording_no_one_llvm_upstream_exits_2_naming_how_many(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[Prose],
+    check: Prose,
+    count: RowCount,
+) -> None:
+    """The LLVM upstream is read from the check's loop alone, and only one there is a pin."""
+    tree = tmp_path / "tree"
+    script = tree / "cpp" / "toolchain" / "check_upstream.sh"
+    script.parent.mkdir(parents=True)
+    _ = script.write_text(check, encoding="utf-8")
+    monkeypatch.setattr(pins, "REPO_ROOT", tree)
+    monkeypatch.setattr(pins, "CLANG_PIN", script)
+    assert pins.main([]) == 2
+    assert capsys.readouterr().out == (
+        f"check-toolchain-pins: cpp/toolchain/check_upstream.sh records {count} LLVM upstreams,"
+        + " not one\n"
+    )
 
 
 def test_the_tree_s_pins_name_releases() -> None:

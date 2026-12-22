@@ -9,8 +9,9 @@
 # rebuild of a recorded version passes: apt.llvm.org's ~++<date>+<hash>
 # snapshot suffix and the PPA's Debian revision are not compared.  A new
 # upstream version passes once its row here moves and every workflow's
-# toolchain cache key moves to its next suffix (the mutation lane's ccache
-# keys carry it too), so that no cache holds the builds it replaces.
+# toolchain cache key moves with it: the key names each row's upstream version
+# (the mutation lane's ccache keys carry it too), so that no cache holds the
+# builds it replaces.
 #
 # Exits 1 naming each source whose installed upstream versions differ from
 # its row.
@@ -19,7 +20,7 @@ set -euo pipefail
 installed=$(dpkg-query -W -f '${db:Status-Status} ${source:Package} ${source:Upstream-Version}\n')
 status=0
 # Each source package the toolchain is built from and its upstream version.
-for entry in "llvm-toolchain-23 23.1.6" "gcc-15 15.2.0" "gcc-16 16-20260315"; do
+for entry in "llvm-toolchain-23 23.1.8" "gcc-15 15.2.0" "gcc-16 16-20260315"; do
     read -r source upstream <<< "$entry"
     found=$(awk -v source="$source" '$1 == "installed" && $2 == source {sub(/~.*/, "", $3); print $3}' <<< "$installed" |
         sort -u | paste -sd ' ')

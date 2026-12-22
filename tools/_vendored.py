@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from pathlib import Path
 
+    from tools._toolchain_pins import UpstreamVersion
+
 # The directory every vendored file sits under, and the name of the record in each directory there.
 VENDOR = RelPath("tools/_vendor/")
 RECORD = "UPSTREAM.toml"
@@ -40,8 +42,6 @@ BlobSha = NewType("BlobSha", str)
 VendoredName = NewType("VendoredName", str)
 # An upstream release tag: ``llvmorg-23.1.5``.
 UpstreamTag = NewType("UpstreamTag", str)
-# An upstream version, as a toolchain pin names it: ``23.1.6``.
-UpstreamVersion = NewType("UpstreamVersion", str)
 
 
 class UnreadRecordError(Exception):

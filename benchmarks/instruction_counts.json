@@ -1,36 +1,36 @@
 {
   "counts": {
     "cpp": {
-      "CAN 2.0B: Frame Building": 195328,
+      "CAN 2.0B: Frame Building": 195349,
       "CAN 2.0B: Signal Extraction": 60670,
-      "CAN 2.0B: Stream LTL (2 props)": 69473,
-      "CAN-FD:   Frame Building": 817417,
-      "CAN-FD:   Signal Extraction": 919623,
-      "CAN-FD:   Stream LTL (3 props)": 148144
+      "CAN 2.0B: Stream LTL (2 props)": 69468,
+      "CAN-FD:   Frame Building": 817209,
+      "CAN-FD:   Signal Extraction": 919551,
+      "CAN-FD:   Stream LTL (3 props)": 148126
     },
     "go": {
-      "CAN 2.0B: Frame Building": 197339,
-      "CAN 2.0B: Signal Extraction": 63930,
-      "CAN 2.0B: Stream LTL (2 props)": 71613,
-      "CAN-FD:   Frame Building": 820013,
-      "CAN-FD:   Signal Extraction": 931124,
-      "CAN-FD:   Stream LTL (3 props)": 150394
+      "CAN 2.0B: Frame Building": 197200,
+      "CAN 2.0B: Signal Extraction": 63844,
+      "CAN 2.0B: Stream LTL (2 props)": 71636,
+      "CAN-FD:   Frame Building": 820092,
+      "CAN-FD:   Signal Extraction": 927990,
+      "CAN-FD:   Stream LTL (3 props)": 150555
     },
     "python": {
-      "CAN 2.0B: Frame Building": 296229,
-      "CAN 2.0B: Signal Extraction": 156510,
-      "CAN 2.0B: Stream LTL (2 props)": 129885,
-      "CAN-FD:   Frame Building": 946477,
-      "CAN-FD:   Signal Extraction": 1182470,
-      "CAN-FD:   Stream LTL (3 props)": 210252
+      "CAN 2.0B: Frame Building": 296169,
+      "CAN 2.0B: Signal Extraction": 156439,
+      "CAN 2.0B: Stream LTL (2 props)": 129488,
+      "CAN-FD:   Frame Building": 946438,
+      "CAN-FD:   Signal Extraction": 1182259,
+      "CAN-FD:   Stream LTL (3 props)": 209902
     },
     "rust": {
-      "CAN 2.0B: Frame Building": 195144,
+      "CAN 2.0B: Frame Building": 195130,
       "CAN 2.0B: Signal Extraction": 60671,
-      "CAN 2.0B: Stream LTL (2 props)": 69864,
-      "CAN-FD:   Frame Building": 816766,
-      "CAN-FD:   Signal Extraction": 924199,
-      "CAN-FD:   Stream LTL (3 props)": 148662
+      "CAN 2.0B: Stream LTL (2 props)": 69866,
+      "CAN-FD:   Frame Building": 816730,
+      "CAN-FD:   Signal Extraction": 924177,
+      "CAN-FD:   Stream LTL (3 props)": 148651
     }
   },
   "frames": [
@@ -41,7 +41,7 @@
     "cpu": "Intel(R) Xeon(R) 6975P-C"
   },
   "toolchain": {
-    "c++": "Ubuntu clang version 23.1.6 (++20261116013850+5b10d2d74929-1~exp1~20261116133903.98)",
+    "c++": "Ubuntu clang version 23.1.8 (++20261215074230+8bd1f7f0e771-1~exp1~20261215074251.108)",
     "ghc": "9.12.2",
     "glibc": "glibc 2.39",
     "go": "go1.27.4",

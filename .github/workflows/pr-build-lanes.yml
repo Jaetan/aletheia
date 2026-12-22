@@ -194,7 +194,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/llvm-cache
-          key: clang23-llvm23dev-libstdcxx15-ccache-fish-rpm-noble-v4
+          key: clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315
       # ubuntu-24.04 pre-installs only clang ≤19, and clang-23 (the supported
       # toolchain) compiles the kernel library's C (haskell-shim/cabal.project),
       # so it is installed from apt.llvm.org before the builds.  Same
@@ -370,7 +370,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/llvm-cache
-          key: clang23-llvm23dev-libstdcxx15-ccache-fish-rpm-noble-v4
+          key: clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315
       # ubuntu-24.04 pre-installs only clang ≤19; install clang-23 (the supported
       # toolchain) from apt.llvm.org.  The cmake step below invokes clang-23
       # explicitly, so no update-alternatives is needed.
@@ -612,7 +612,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/llvm-cache
-          key: clang23-llvm23dev-libstdcxx15-ccache-fish-rpm-noble-v4
+          key: clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315
       # ubuntu-24.04 pre-installs only clang ≤19; install clang-23 (the supported
       # toolchain) from apt.llvm.org, whose package carries llvm-profdata-23 and
       # llvm-cov-23 beside the compiler.

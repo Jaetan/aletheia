@@ -14,7 +14,6 @@ the files a record names, and only those.
 
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
 import tomllib
@@ -25,6 +24,7 @@ import pytest
 
 from tools import check_spdx_headers
 from tools._common import RelPath
+from tools._toolchain_pins import UPSTREAM_CHECK_FILE, llvm_upstream
 from tools._vendored import (
     RECORD,
     VENDOR,
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
 _REPO = Path(__file__).resolve().parents[2]
 _CLANG = _REPO / VENDOR / "clang"
-_TOOLCHAIN = _REPO / "cpp" / "toolchain" / "check_upstream.sh"
+_TOOLCHAIN = _REPO / UPSTREAM_CHECK_FILE
 # The prefix LLVM's release tags carry before the version: ``llvmorg-23.1.5``.
 _LLVM_TAG = "llvmorg-"
 
@@ -79,13 +79,13 @@ def test_the_bindings_are_checked_at_the_release_the_toolchain_pins() -> None:
     apt.llvm.org builds LLVM's release branch, whose version no tag may name yet,
     so the record's tag is a release of the pinned version's major series.
     """
-    row = re.search(r'"llvm-toolchain-23 ([^"\s]+)"', _TOOLCHAIN.read_text(encoding="utf-8"))
-    assert row is not None, f"{_TOOLCHAIN} pins no llvm-toolchain-23 release"
+    upstream = llvm_upstream(Prose(_TOOLCHAIN.read_text(encoding="utf-8")))
+    assert upstream is not None, f"{_TOOLCHAIN} pins no llvm-toolchain-23 release"
     record = read_record(_CLANG / RECORD)
-    assert record.get("toolchain") == row.group(1)
+    assert record.get("toolchain") == upstream
     tag = record.get("tag", UpstreamTag(""))
     assert tag.startswith(_LLVM_TAG)
-    assert tag.removeprefix(_LLVM_TAG).split(".")[0] == row.group(1).split(".")[0]
+    assert tag.removeprefix(_LLVM_TAG).split(".")[0] == upstream.split(".")[0]
 
 
 def test_ruff_leaves_the_vendored_files_unread_and_basedpyright_reports_nothing_there() -> None:

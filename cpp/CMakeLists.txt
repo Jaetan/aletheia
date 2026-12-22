@@ -23,6 +23,31 @@ elseif(CMAKE_CXX_COMPILER_VERSION VERSION_LESS 23)
         "(Clang < 19 mis-handles libstdc++-14's C++23 <expected>).")
 endif()
 
+# A tree compiles every file again once its compiler is another one.  make
+# reads dates, and a package upgrade puts a compiler in place under the date it
+# was built on, which can be older than the objects the last one made, so they
+# would stay.  A changed flag compiles a file again: the compiler's version
+# line is one, under a name no source reads, ahead of the fetched libraries so
+# that their files carry it too.
+execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --version
+    OUTPUT_VARIABLE ALETHEIA_COMPILER_LINE COMMAND_ERROR_IS_FATAL ANY)
+string(REGEX REPLACE "\n.*" "" ALETHEIA_COMPILER_LINE "${ALETHEIA_COMPILER_LINE}")
+string(MAKE_C_IDENTIFIER "${ALETHEIA_COMPILER_LINE}" ALETHEIA_COMPILER_LINE)
+add_compile_definitions(ALETHEIA_COMPILER=${ALETHEIA_COMPILER_LINE})
+
+# The standard library's headers are put in place under a date of their own too,
+# so the version the library gives itself is a flag beside the compiler's:
+# libstdc++'s release date or libc++'s number, read with the configured flags,
+# which can choose the library.
+separate_arguments(ALETHEIA_LIBRARY_FLAGS UNIX_COMMAND "${CMAKE_CXX_FLAGS}")
+execute_process(COMMAND "${CMAKE_CXX_COMPILER}" ${ALETHEIA_LIBRARY_FLAGS}
+    -x c++ -include version -dM -E /dev/null
+    OUTPUT_VARIABLE ALETHEIA_LIBRARY_MACROS)
+if(NOT ALETHEIA_LIBRARY_MACROS MATCHES "#define (__GLIBCXX__|_LIBCPP_VERSION) ([0-9]+)")
+    message(FATAL_ERROR "The C++ standard library tells no version of its own.")
+endif()
+add_compile_definitions(ALETHEIA_LIBRARY=${CMAKE_MATCH_2})
+
 # Default to Release when no build type is specified (avoids -O0 benchmarks)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)

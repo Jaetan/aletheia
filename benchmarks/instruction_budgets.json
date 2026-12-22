@@ -3,7 +3,7 @@
     "cpu": "Intel(R) Xeon(R) 6975P-C"
   },
   "toolchain": {
-    "c++": "Ubuntu clang version 23.1.6 (++20261116013850+5b10d2d74929-1~exp1~20261116133903.98)",
+    "c++": "Ubuntu clang version 23.1.8 (++20261215074230+8bd1f7f0e771-1~exp1~20261215074251.108)",
     "ghc": "9.12.2",
     "glibc": "glibc 2.39",
     "go": "go1.27.4",
@@ -18,106 +18,106 @@
   "lanes": {
     "cpp": {
       "CAN 2.0B: Frame Building": {
-        "instructions": 195328,
-        "fps_min": 71038.0
+        "instructions": 195349,
+        "fps_min": 71094.3
       },
       "CAN 2.0B: Signal Extraction": {
         "instructions": 60670,
-        "fps_min": 242972.4
+        "fps_min": 244057.8
       },
       "CAN 2.0B: Stream LTL (2 props)": {
-        "instructions": 69473,
-        "fps_min": 190262.6
+        "instructions": 69468,
+        "fps_min": 189611.1
       },
       "CAN-FD:   Frame Building": {
-        "instructions": 817417,
-        "fps_min": 18000.7
+        "instructions": 817209,
+        "fps_min": 17889.2
       },
       "CAN-FD:   Signal Extraction": {
-        "instructions": 919623,
-        "fps_min": 16020.7
+        "instructions": 919551,
+        "fps_min": 15975.0
       },
       "CAN-FD:   Stream LTL (3 props)": {
-        "instructions": 148144,
-        "fps_min": 89805.4
+        "instructions": 148126,
+        "fps_min": 90168.0
       }
     },
     "go": {
       "CAN 2.0B: Frame Building": {
-        "instructions": 197339,
-        "fps_min": 68608.8
+        "instructions": 197200,
+        "fps_min": 67392.3
       },
       "CAN 2.0B: Signal Extraction": {
-        "instructions": 63930,
-        "fps_min": 206755.8
+        "instructions": 63844,
+        "fps_min": 207180
       },
       "CAN 2.0B: Stream LTL (2 props)": {
-        "instructions": 71613,
-        "fps_min": 146676
+        "instructions": 71636,
+        "fps_min": 168518.3
       },
       "CAN-FD:   Frame Building": {
-        "instructions": 820013,
-        "fps_min": 17736.4
+        "instructions": 820092,
+        "fps_min": 17287.1
       },
       "CAN-FD:   Signal Extraction": {
-        "instructions": 931124,
-        "fps_min": 15493.6
+        "instructions": 927990,
+        "fps_min": 15275.2
       },
       "CAN-FD:   Stream LTL (3 props)": {
-        "instructions": 150394,
-        "fps_min": 89923.8
+        "instructions": 150555,
+        "fps_min": 88406.5
       }
     },
     "python": {
       "CAN 2.0B: Frame Building": {
-        "instructions": 296229,
-        "fps_min": 39718.3
+        "instructions": 296169,
+        "fps_min": 39716.7
       },
       "CAN 2.0B: Signal Extraction": {
-        "instructions": 156510,
-        "fps_min": 78766.0
+        "instructions": 156439,
+        "fps_min": 79281.3
       },
       "CAN 2.0B: Stream LTL (2 props)": {
-        "instructions": 129885,
-        "fps_min": 82373.8
+        "instructions": 129488,
+        "fps_min": 88839.2
       },
       "CAN-FD:   Frame Building": {
-        "instructions": 946477,
-        "fps_min": 14013.0
+        "instructions": 946438,
+        "fps_min": 13976.2
       },
       "CAN-FD:   Signal Extraction": {
-        "instructions": 1182470,
-        "fps_min": 10987.6
+        "instructions": 1182259,
+        "fps_min": 10938.6
       },
       "CAN-FD:   Stream LTL (3 props)": {
-        "instructions": 210252,
-        "fps_min": 59968.6
+        "instructions": 209902,
+        "fps_min": 59477.1
       }
     },
     "rust": {
       "CAN 2.0B: Frame Building": {
-        "instructions": 195144,
-        "fps_min": 71592.7
+        "instructions": 195130,
+        "fps_min": 71612.7
       },
       "CAN 2.0B: Signal Extraction": {
         "instructions": 60671,
-        "fps_min": 244629.2
+        "fps_min": 241305.0
       },
       "CAN 2.0B: Stream LTL (2 props)": {
-        "instructions": 69864,
-        "fps_min": 186590.2
+        "instructions": 69866,
+        "fps_min": 187213.4
       },
       "CAN-FD:   Frame Building": {
-        "instructions": 816766,
-        "fps_min": 17897.8
+        "instructions": 816730,
+        "fps_min": 17962.2
       },
       "CAN-FD:   Signal Extraction": {
-        "instructions": 924199,
-        "fps_min": 15885.7
+        "instructions": 924177,
+        "fps_min": 15771.3
       },
       "CAN-FD:   Stream LTL (3 props)": {
-        "instructions": 148662,
-        "fps_min": 90170.9
+        "instructions": 148651,
+        "fps_min": 89908.8
       }
     }
   },
