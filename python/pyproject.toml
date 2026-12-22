@@ -599,6 +599,7 @@ pytest_add_cli_args = [
     "--ignore=tests/test_check_bundle_consumers.py",
     "--ignore=tests/test_check_tests_alone.py",
     "--ignore=tests/test_cpp_catch_order.py",
+    "--ignore=tests/test_cpp_tree_follows_compiler.py",
     "--ignore=tests/test_toolchain_pins.py",
     "--ignore=tests/test_check_venv_ranges.py",
     "--ignore=tests/test_iwyu_reader_build.py",

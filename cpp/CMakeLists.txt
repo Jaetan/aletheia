@@ -23,6 +23,18 @@ elseif(CMAKE_CXX_COMPILER_VERSION VERSION_LESS 23)
         "(Clang < 19 mis-handles libstdc++-14's C++23 <expected>).")
 endif()
 
+# A tree compiles every file again once its compiler is another one.  make
+# reads dates, and a package upgrade puts a compiler in place under the date it
+# was built on, which can be older than the objects the last one made, so they
+# would stay.  A changed flag compiles a file again: the compiler's version
+# line is one, under a name no source reads, ahead of the fetched libraries so
+# that their files carry it too.
+execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --version
+    OUTPUT_VARIABLE ALETHEIA_COMPILER_LINE COMMAND_ERROR_IS_FATAL ANY)
+string(REGEX REPLACE "\n.*" "" ALETHEIA_COMPILER_LINE "${ALETHEIA_COMPILER_LINE}")
+string(MAKE_C_IDENTIFIER "${ALETHEIA_COMPILER_LINE}" ALETHEIA_COMPILER_LINE)
+add_compile_definitions(ALETHEIA_COMPILER=${ALETHEIA_COMPILER_LINE})
+
 # Default to Release when no build type is specified (avoids -O0 benchmarks)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)

@@ -18,6 +18,7 @@ import re
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
+import pytest
 from _workflows import (
     REPO_ROOT,
     CacheKey,
@@ -99,9 +100,10 @@ MULL_PATCH = re.compile(r"mull/[A-Za-z0-9._-]+\.patch")
 # own way, falls outside it.
 _SEGMENT = "[A-Za-z0-9_*-][A-Za-z0-9._*-]*"
 _PLAIN_PATTERN = "'" + _SEGMENT + "(?:/" + _SEGMENT + ")*'"
-# The Mull key: a literal prefix, then one hashFiles call of plain patterns.
+# The Mull key: a literal prefix, then one hashFiles call of plain patterns.  The
+# literal holds letters, digits and ``._=+-``, so no expression, space or comma.
 MULL_KEY = re.compile(
-    r"[A-Za-z0-9._-]+-\$\{\{\s*hashFiles\(\s*(?P<patterns>"
+    r"[A-Za-z0-9._=+-]+-\$\{\{\s*hashFiles\(\s*(?P<patterns>"
     + _PLAIN_PATTERN
     + r"(?:\s*,\s*"
     + _PLAIN_PATTERN
@@ -387,3 +389,27 @@ def test_every_mull_build_runs_on_a_miss_of_a_key_hashing_the_script_and_its_pat
         patterns = [GlobPattern(pattern) for pattern in QUOTED.findall(shape.group("patterns"))]
         for path in (MULL_BUILD, *patches):
             assert _hashed(path, patterns), f"{job}'s Mull key does not hash {path}"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        pytest.param(
+            CacheKey("mull23-${{ runner.os }}-${{ hashFiles('tools/build_mull.sh') }}"),
+            id="an expression in the prefix",
+        ),
+        pytest.param(
+            CacheKey("mull23-${{ hashFiles('tools/build_mull.sh') }}-${{ github.sha }}"),
+            id="an expression after the call",
+        ),
+        pytest.param(
+            CacheKey("mull23 noble-${{ hashFiles('tools/build_mull.sh') }}"),
+            id="a space in the prefix",
+        ),
+    ],
+)
+def test_a_mull_key_carrying_more_than_a_literal_and_one_call_is_not_its_shape(
+    key: CacheKey,
+) -> None:
+    """The prefix is a literal, so no value but the hashed files' moves the key."""
+    assert MULL_KEY.fullmatch(key) is None

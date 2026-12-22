@@ -17,8 +17,7 @@ the file that pins it:
 
 Every stated value that differs from its file's is a finding, as is a pin the
 guide no longer states, and a file untracked, unread or no longer pinning,
-since each leaves the stated pin with nothing to hold.  The Clang version is
-left to the claim that the supported Clang is one version everywhere.
+since each leaves the stated pin with nothing to hold.
 
 The Go binding has one floor, ``go/go.mod``'s: the ``Requires Go <floor>+`` the
 distribution guide states is held to its major and minor version the same way,
@@ -27,6 +26,14 @@ its whole version, so a module or the workspace declaring another version, or
 none, is a finding naming the file.  These come after the four pins, the
 distribution guide first, then the files in path order, and are left out when
 ``go/go.mod`` itself gives no version, which the Go pin already reports.
+
+The toolchain support policy states the release every build uses beside the
+file that pins it, and each is held the same way: the Go release
+``.go-version`` names, the Rust channel ``rust-toolchain.toml`` names, read as
+TOML, the LLVM upstream ``cpp/toolchain/check_upstream.sh`` records, and the
+``libstdc++ <release>`` the C++ binding is built against, to the package the
+full-CI workflow's toolchain install names.  Their findings come last, in that
+order.
 """
 
 from __future__ import annotations
@@ -36,6 +43,14 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, NewType
 
 from tools._common import RelPath
+from tools._toolchain_pins import (
+    GO_PIN_FILE,
+    RUST_PIN_FILE,
+    UPSTREAM_CHECK_FILE,
+    go_release,
+    llvm_upstream,
+    rust_channel,
+)
 from tools.docs_arms import BUILDING_GUIDE, Unread, missing, read_tracked
 
 from aletheia.common_types import PositiveInt, Prose
@@ -47,7 +62,7 @@ if TYPE_CHECKING:
 # A version as a pin spells it, digits with dots between.
 Version = NewType("Version", str)
 
-STDLIB_WORKFLOW = RelPath(".github/workflows/pr-full-ci.yml")
+FULL_CI_WORKFLOW = RelPath(".github/workflows/pr-full-ci.yml")
 CMAKE = RelPath("cpp/CMakeLists.txt")
 GO_MOD = RelPath("go/go.mod")
 PYPROJECT = RelPath("python/pyproject.toml")
@@ -65,6 +80,16 @@ _GO_REQUIRED = re.compile(r"Requires Go (\d+\.\d+)\+")
 # A ``go`` directive's whole version, as the file spells it.
 _GO_DIRECTIVE = re.compile(r"^go[ \t]+(\S+)", re.MULTILINE)
 _PYTHON = re.compile(r'requires-python = ">=(\d+(?:\.\d+)*)"')
+
+# The toolchain support policy spells each release in parentheses after the file pinning it.
+_GO_TOOLCHAIN_STATED = re.compile(r"`\.go-version` names \((\d+(?:\.\d+)*)\)")
+_RUST_TOOLCHAIN_STATED = re.compile(r"`rust-toolchain\.toml` names \((\d+(?:\.\d+)*)\)")
+_LLVM_UPSTREAM_STATED = re.compile(
+    r"`cpp/toolchain/check_upstream\.sh` records \((\d+(?:\.\d+)*)\)"
+)
+_LIBSTDCXX_STATED = re.compile(r"libstdc\+\+ (\d+)")
+# The library's package on the toolchain install's own line, as a comment may name it too.
+_LIBSTDCXX_PINNED = re.compile(r"cpp/toolchain/install\.sh .*\blibstdc\+\+-(\d+)-dev\b")
 
 
 def _numbers(version: Version) -> tuple[PositiveInt, ...]:
@@ -88,6 +113,22 @@ def _held(
         Prose(f"{guide}: states the {name} pin {value}, where {source} pins {pinned}")
         for value in sorted(stated - {pinned}, key=_numbers)
     ]
+
+
+def _libstdcxx_release(text: Prose) -> Version | None:
+    """Return the libstdc++ release a workflow's toolchain install names, or None."""
+    found = _LIBSTDCXX_PINNED.search(text)
+    return None if found is None else Version(found[1])
+
+
+def _pin_text(
+    root: Path, tracked: Sequence[RelPath], name: Prose, source: RelPath
+) -> Prose | Unread:
+    """Return ``source``'s text, or the finding saying the guide's ``name`` pin is unchecked."""
+    unchecked = Prose(f"the {name} pin the guide states is unchecked")
+    if source not in tracked:
+        return Unread(missing(source, tracked, unchecked))
+    return read_tracked(root, source, unchecked)
 
 
 def _one_go_floor(
@@ -140,6 +181,9 @@ def findings(
         Then the findings of the Go binding's one floor: the distribution
         guide's, then each other ``go.mod`` and ``go.work`` in path order.
 
+        Last, the findings of the toolchain support policy's Go, Rust, LLVM and
+        libstdc++ pins, in that order.
+
     """
     if BUILDING_GUIDE not in documents:
         return [missing(BUILDING_GUIDE, tracked, Prose("the pins it states are unchecked"))]
@@ -147,17 +191,12 @@ def findings(
     out: list[Prose] = []
     go_mod: Prose | None = None
     for name, stated, source, pinned in (
-        (Prose("standard-library"), _STDLIB_STATED, STDLIB_WORKFLOW, _STDLIB_PINNED),
+        (Prose("standard-library"), _STDLIB_STATED, FULL_CI_WORKFLOW, _STDLIB_PINNED),
         (Prose("CMake"), _CMAKE_STATED, CMAKE, _CMAKE_PINNED),
         (Prose("Go"), _GO_STATED, GO_MOD, _GO_PINNED),
         (Prose("Python"), _PYTHON, PYPROJECT, _PYTHON),
     ):
-        if source not in tracked:
-            out.append(
-                missing(source, tracked, Prose(f"the {name} pin the guide states is unchecked"))
-            )
-            continue
-        text = read_tracked(root, source, Prose(f"the {name} pin the guide states is unchecked"))
+        text = _pin_text(root, tracked, name, source)
         if isinstance(text, Unread):
             out.append(text.finding)
             continue
@@ -168,4 +207,17 @@ def findings(
         out.extend(_held(name, values, source, Version(found[1]) if found else None))
     if go_mod is not None:
         out.extend(_one_go_floor(root, tracked, documents, go_mod))
+    for name, stated, source, read in (
+        (Prose("Go toolchain"), _GO_TOOLCHAIN_STATED, GO_PIN_FILE, go_release),
+        (Prose("Rust toolchain"), _RUST_TOOLCHAIN_STATED, RUST_PIN_FILE, rust_channel),
+        (Prose("LLVM upstream"), _LLVM_UPSTREAM_STATED, UPSTREAM_CHECK_FILE, llvm_upstream),
+        (Prose("libstdc++"), _LIBSTDCXX_STATED, FULL_CI_WORKFLOW, _libstdcxx_release),
+    ):
+        text = _pin_text(root, tracked, name, source)
+        if isinstance(text, Unread):
+            out.append(text.finding)
+            continue
+        values = {Version(match[1]) for match in stated.finditer(guide)}
+        pinned = read(text)
+        out.extend(_held(name, values, source, None if pinned is None else Version(pinned)))
     return out

@@ -14,6 +14,13 @@ The Go binding's one floor follows: the distribution guide's ``Requires Go``
 floor is held like the building guide's, and every other tracked ``go.mod`` and
 ``go.work`` declares ``go/go.mod``'s whole go version, each file that does not
 one finding, in path order after the distribution guide's.
+
+The toolchain support policy's Go, Rust and LLVM releases are held to
+``.go-version``, ``rust-toolchain.toml`` and the ``check_upstream.sh`` row the
+same way, and its libstdc++ release to the package the full-CI workflow's
+toolchain install names, their findings last, in that order.  A
+``rust-toolchain.toml`` that is no TOML pins nothing, nor does a libstdc++
+package the workflow names outside that install.
 """
 
 from __future__ import annotations
@@ -41,8 +48,18 @@ _PYPROJECT = RelPath("python/pyproject.toml")
 _DISTRIBUTION = RelPath("docs/development/DISTRIBUTION.md")
 _GO_WORK = RelPath("go/go.work")
 _EXCEL_GO_MOD = RelPath("go/excel/go.mod")
+_GO_TOOLCHAIN = RelPath(".go-version")
+_RUST_TOOLCHAIN = RelPath("rust-toolchain.toml")
+_LLVM_UPSTREAM = RelPath("cpp/toolchain/check_upstream.sh")
 
 _GUIDE_TEXT = Prose("""# Building
+
+## Toolchain support policy
+
+Go is the version `.go-version` names (1.27.4), Rust is the channel
+`rust-toolchain.toml` names (1.100.0), and clang is the LLVM upstream
+`cpp/toolchain/check_upstream.sh` records (23.1.8). CI builds the C++ binding
+against libstdc++ 15.
 
 ## Prerequisites
 
@@ -74,19 +91,31 @@ Python at the floor the manifest states, `requires-python = ">=3.14"`.
 _FILES: Mapping[RelPath, Prose] = MappingProxyType(
     {
         _GUIDE: _GUIDE_TEXT,
-        _STDLIB_WORKFLOW: Prose("env:\n  STDLIB_VERSION: 'v2.4'\n"),
+        _STDLIB_WORKFLOW: Prose(
+            "env:\n  STDLIB_VERSION: 'v2.4'\n"
+            + "run: cpp/toolchain/install.sh ~/llvm-cache clang-23 libstdc++-15-dev fish\n"
+        ),
         _CMAKE: Prose("cmake_minimum_required(VERSION 3.25)\nproject(aletheia CXX)\n"),
         _GO_MOD: Prose("module github.com/example/aletheia\n\ngo 1.24.0\n"),
         _PYPROJECT: Prose('[project]\nname = "aletheia"\nrequires-python = ">=3.14"\n'),
         _DISTRIBUTION: Prose("### Go\n\nRequires Go 1.24+ and `CGO_ENABLED=1`.\n"),
+        _GO_TOOLCHAIN: Prose("1.27.4\n"),
+        _RUST_TOOLCHAIN: Prose('[toolchain]\nchannel = "1.100.0"\n'),
+        _LLVM_UPSTREAM: Prose('for entry in "llvm-toolchain-23 23.1.8" "gcc-15 15.2.0"; do\n'),
     }
 )
 
+# Each pin file, and the pins it holds in the order their findings come.
 _SOURCES = [
-    pytest.param(_STDLIB_WORKFLOW, Prose("standard-library"), id="stdlib"),
-    pytest.param(_CMAKE, Prose("CMake"), id="cmake"),
-    pytest.param(_GO_MOD, Prose("Go"), id="go"),
-    pytest.param(_PYPROJECT, Prose("Python"), id="python"),
+    pytest.param(
+        _STDLIB_WORKFLOW, (Prose("standard-library"), Prose("libstdc++")), id="full-ci-workflow"
+    ),
+    pytest.param(_CMAKE, (Prose("CMake"),), id="cmake"),
+    pytest.param(_GO_MOD, (Prose("Go"),), id="go"),
+    pytest.param(_PYPROJECT, (Prose("Python"),), id="python"),
+    pytest.param(_GO_TOOLCHAIN, (Prose("Go toolchain"),), id="go-toolchain"),
+    pytest.param(_RUST_TOOLCHAIN, (Prose("Rust toolchain"),), id="rust-toolchain"),
+    pytest.param(_LLVM_UPSTREAM, (Prose("LLVM upstream"),), id="llvm-upstream"),
 ]
 
 
@@ -160,6 +189,32 @@ def test_a_guide_stating_every_pin_its_files_hold_is_clean(tmp_path: Path) -> No
             _differs(Prose("Python"), Version("3.12"), _PYPROJECT, Version("3.14")),
             id="python",
         ),
+        pytest.param(
+            Prose("names (1.27.4)"),
+            Prose("names (1.27.3)"),
+            _differs(Prose("Go toolchain"), Version("1.27.3"), _GO_TOOLCHAIN, Version("1.27.4")),
+            id="go-toolchain",
+        ),
+        pytest.param(
+            Prose("names (1.100.0)"),
+            Prose("names (1.99.0)"),
+            _differs(
+                Prose("Rust toolchain"), Version("1.99.0"), _RUST_TOOLCHAIN, Version("1.100.0")
+            ),
+            id="rust-toolchain",
+        ),
+        pytest.param(
+            Prose("records (23.1.8)"),
+            Prose("records (23.1.6)"),
+            _differs(Prose("LLVM upstream"), Version("23.1.6"), _LLVM_UPSTREAM, Version("23.1.8")),
+            id="llvm-upstream",
+        ),
+        pytest.param(
+            Prose("against libstdc++ 15"),
+            Prose("against libstdc++ 14"),
+            _differs(Prose("libstdc++"), Version("14"), _STDLIB_WORKFLOW, Version("15")),
+            id="libstdcxx",
+        ),
     ],
 )
 def test_a_guide_stating_a_value_its_file_does_not_pin_is_a_finding(
@@ -202,6 +257,42 @@ def test_a_guide_stating_a_value_its_file_does_not_pin_is_a_finding(
             Prose('">=3.15"'),
             [_differs(Prose("Python"), Version("3.14"), _PYPROJECT, Version("3.15"))],
             id="python",
+        ),
+        pytest.param(
+            _GO_TOOLCHAIN,
+            Prose("1.27.4"),
+            Prose("1.27.5"),
+            [_differs(Prose("Go toolchain"), Version("1.27.4"), _GO_TOOLCHAIN, Version("1.27.5"))],
+            id="go-toolchain",
+        ),
+        pytest.param(
+            _RUST_TOOLCHAIN,
+            Prose('"1.100.0"'),
+            Prose('"1.101.0"'),
+            [
+                _differs(
+                    Prose("Rust toolchain"), Version("1.100.0"), _RUST_TOOLCHAIN, Version("1.101.0")
+                )
+            ],
+            id="rust-toolchain",
+        ),
+        pytest.param(
+            _LLVM_UPSTREAM,
+            Prose("23 23.1.8"),
+            Prose("23 23.1.9"),
+            [
+                _differs(
+                    Prose("LLVM upstream"), Version("23.1.8"), _LLVM_UPSTREAM, Version("23.1.9")
+                )
+            ],
+            id="llvm-upstream",
+        ),
+        pytest.param(
+            _STDLIB_WORKFLOW,
+            Prose("libstdc++-15-dev"),
+            Prose("libstdc++-16-dev"),
+            [_differs(Prose("libstdc++"), Version("15"), _STDLIB_WORKFLOW, Version("16"))],
+            id="libstdcxx",
         ),
     ],
 )
@@ -276,6 +367,25 @@ def test_the_go_patch_version_is_not_held(
         pytest.param(
             Prose('`requires-python = ">=3.14"`'), _PYPROJECT, Prose("Python"), id="python"
         ),
+        pytest.param(
+            Prose("`.go-version` names (1.27.4)"),
+            _GO_TOOLCHAIN,
+            Prose("Go toolchain"),
+            id="go-toolchain",
+        ),
+        pytest.param(
+            Prose("`rust-toolchain.toml` names (1.100.0)"),
+            _RUST_TOOLCHAIN,
+            Prose("Rust toolchain"),
+            id="rust-toolchain",
+        ),
+        pytest.param(
+            Prose("`cpp/toolchain/check_upstream.sh` records (23.1.8)"),
+            _LLVM_UPSTREAM,
+            Prose("LLVM upstream"),
+            id="llvm-upstream",
+        ),
+        pytest.param(Prose("libstdc++ 15"), _STDLIB_WORKFLOW, Prose("libstdc++"), id="libstdcxx"),
     ],
 )
 def test_a_pin_the_guide_no_longer_states_is_a_finding(
@@ -292,9 +402,22 @@ def test_a_pin_the_guide_no_longer_states_is_a_finding(
     [
         pytest.param(
             _STDLIB_WORKFLOW,
-            Prose("env:\n  AGDA_VERSION: '2.9.0'\n"),
+            Prose(
+                "env:\n  AGDA_VERSION: '2.9.0'\n"
+                + "run: cpp/toolchain/install.sh ~/llvm-cache libstdc++-15-dev\n"
+            ),
             Prose("standard-library"),
             id="stdlib",
+        ),
+        pytest.param(
+            _STDLIB_WORKFLOW,
+            Prose(
+                "env:\n  STDLIB_VERSION: 'v2.4'\n"
+                + "# libstdc++-15-dev provides <expected>\n"
+                + "run: cpp/toolchain/install.sh ~/llvm-cache clang-23\n"
+            ),
+            Prose("libstdc++"),
+            id="libstdcxx-named-in-a-comment-only",
         ),
         pytest.param(_CMAKE, Prose("project(aletheia CXX)\n"), Prose("CMake"), id="cmake"),
         pytest.param(_GO_MOD, Prose("module github.com/example/aletheia\n"), Prose("Go"), id="go"),
@@ -306,6 +429,43 @@ def test_a_pin_the_guide_no_longer_states_is_a_finding(
         ),
         pytest.param(
             _PYPROJECT, Prose('[project]\nname = "aletheia"\n'), Prose("Python"), id="python"
+        ),
+        pytest.param(_GO_TOOLCHAIN, Prose("stable\n"), Prose("Go toolchain"), id="go-toolchain"),
+        pytest.param(
+            _RUST_TOOLCHAIN,
+            Prose('[toolchain]\nchannel = "stable"\n'),
+            Prose("Rust toolchain"),
+            id="rust-toolchain",
+        ),
+        pytest.param(
+            _RUST_TOOLCHAIN,
+            Prose("[toolchain\n"),
+            Prose("Rust toolchain"),
+            id="rust-toolchain-not-toml",
+        ),
+        pytest.param(
+            _RUST_TOOLCHAIN,
+            Prose('toolchain = "1.100.0"\n'),
+            Prose("Rust toolchain"),
+            id="rust-toolchain-no-table",
+        ),
+        pytest.param(
+            _RUST_TOOLCHAIN,
+            Prose('[toolchain]\nprofile = "minimal"\n'),
+            Prose("Rust toolchain"),
+            id="rust-toolchain-no-channel",
+        ),
+        pytest.param(
+            _RUST_TOOLCHAIN,
+            Prose("[toolchain]\nchannel = 1100\n"),
+            Prose("Rust toolchain"),
+            id="rust-toolchain-channel-not-text",
+        ),
+        pytest.param(
+            _LLVM_UPSTREAM,
+            Prose('for entry in "gcc-15 15.2.0"; do\n'),
+            Prose("LLVM upstream"),
+            id="llvm-upstream",
         ),
     ],
 )
@@ -333,21 +493,25 @@ def test_a_file_pinning_nothing_outranks_a_pin_the_guide_no_longer_states(
     ]
 
 
-@pytest.mark.parametrize(("source", "name"), _SOURCES)
-def test_an_untracked_pin_file_is_a_finding(tmp_path: Path, source: RelPath, name: Prose) -> None:
-    """A pin file git does not track holds nothing in a checkout, so the stated pin is unchecked."""
+@pytest.mark.parametrize(("source", "names"), _SOURCES)
+def test_an_untracked_pin_file_is_a_finding(
+    tmp_path: Path, source: RelPath, names: tuple[Prose, ...]
+) -> None:
+    """A pin file git does not track holds nothing in a checkout, so each pin of it is unchecked."""
     assert _run(tmp_path, untracked={source}) == [
         Prose(f"{source}: not tracked, so the {name} pin the guide states is unchecked")
+        for name in names
     ]
 
 
-@pytest.mark.parametrize(("source", "name"), _SOURCES)
+@pytest.mark.parametrize(("source", "names"), _SOURCES)
 def test_a_tracked_pin_file_the_work_tree_lacks_is_a_finding(
-    tmp_path: Path, source: RelPath, name: Prose
+    tmp_path: Path, source: RelPath, names: tuple[Prose, ...]
 ) -> None:
-    """A pin file git tracks and the work tree lacks is unread, so the stated pin is unchecked."""
+    """A pin file git tracks and the work tree lacks is unread, so each pin of it is unchecked."""
     assert _run(tmp_path, _without(source), absent={source}) == [
         Prose(f"{source}: could not be read, so the {name} pin the guide states is unchecked")
+        for name in names
     ]
 
 
@@ -386,17 +550,35 @@ def test_the_four_pins_findings_come_stdlib_cmake_go_python(tmp_path: Path) -> N
     ]
 
 
+def test_the_policy_pins_findings_come_last_go_rust_llvm_libstdcxx(tmp_path: Path) -> None:
+    """The policy's findings follow the Go floor's, in the order Go, Rust, LLVM, libstdc++."""
+    files = _swapped(_FILES, _STDLIB_WORKFLOW, Prose("libstdc++-15-dev"), Prose("libstdc++-16-dev"))
+    files = _swapped(files, _LLVM_UPSTREAM, Prose("23 23.1.8"), Prose("23 23.1.9"))
+    files = _swapped(files, _RUST_TOOLCHAIN, Prose('"1.100.0"'), Prose('"1.101.0"'))
+    files = _swapped(files, _GO_TOOLCHAIN, Prose("1.27.4"), Prose("1.27.5"))
+    files = _swapped(files, _GO_MOD, Prose("go 1.24.0"), Prose("go 1.25.0"))
+    assert _run(tmp_path, files) == [
+        _differs(Prose("Go"), Version("1.24"), _GO_MOD, Version("1.25")),
+        _differs(Prose("Go"), Version("1.24"), _GO_MOD, Version("1.25"), _DISTRIBUTION),
+        _differs(Prose("Go toolchain"), Version("1.27.4"), _GO_TOOLCHAIN, Version("1.27.5")),
+        _differs(Prose("Rust toolchain"), Version("1.100.0"), _RUST_TOOLCHAIN, Version("1.101.0")),
+        _differs(Prose("LLVM upstream"), Version("23.1.8"), _LLVM_UPSTREAM, Version("23.1.9")),
+        _differs(Prose("libstdc++"), Version("15"), _STDLIB_WORKFLOW, Version("16")),
+    ]
+
+
 def test_each_pins_finding_keeps_its_place_whatever_its_kind(tmp_path: Path) -> None:
     """An unread, unpinned, unstated and differing pin are reported in the pins' order."""
     files = _swapped(_without(_STDLIB_WORKFLOW), _PYPROJECT, Prose('">=3.14"'), Prose('">=3.15"'))
     files = _swapped(files, _GUIDE, Prose("go version go1.24"), Prose(""))
     files = {**files, _CMAKE: Prose("project(aletheia CXX)\n")}
-    unchecked = Prose("the standard-library pin the guide states is unchecked")
+    unread = Prose(f"{_STDLIB_WORKFLOW}: could not be read, so the")
     assert _run(tmp_path, files, absent={_STDLIB_WORKFLOW}) == [
-        Prose(f"{_STDLIB_WORKFLOW}: could not be read, so {unchecked}"),
+        Prose(f"{unread} standard-library pin the guide states is unchecked"),
         Prose("cpp/CMakeLists.txt: pins no CMake version, so the guide's is unchecked"),
         Prose("docs/development/BUILDING.md: no longer states the Go pin go/go.mod holds"),
         _differs(Prose("Python"), Version("3.14"), _PYPROJECT, Version("3.15")),
+        Prose(f"{unread} libstdc++ pin the guide states is unchecked"),
     ]
 
 

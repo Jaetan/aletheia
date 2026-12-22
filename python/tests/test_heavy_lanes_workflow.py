@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import cast
 
 import yaml
+from _toolchain_rows import INSTALL, ArchivePackage, PackageList, toolchain_key
 
 from tools.mutation_cpp_legs import (
     CPP_LEGS_ENV,
@@ -50,10 +51,6 @@ from tools.mutation_rust import (
 )
 
 _WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "pr-heavy-lanes.yml"
-# The toolchain deb cache key the mutation lane installs from, whose upstreams
-# cpp/toolchain/check_upstream.sh records: a new upstream moves it, and every cache
-# built against the toolchain moves with it.
-_TOOLCHAIN_KEY = "clang23-llvm23dev-libstdcxx15-ccache-fish-rpm-noble-v4"
 _LANE_JOB = "mutation-lane"
 _MERGE_JOB = "mutation-merge"
 _REQUIRED_JOB = "mutation"
@@ -77,6 +74,13 @@ def _matrix() -> list[MatrixEntry]:
 
 def _steps(job: str) -> list[Step]:
     return cast("list[Step]", _jobs()[job]["steps"])
+
+
+def _lane_installed() -> PackageList:
+    """Return the packages the mutation lane's install from the toolchain cache names."""
+    runs = [str(step.get("run", "")).strip() for step in _steps(_LANE_JOB)]
+    (run,) = (run for run in runs if INSTALL.fullmatch(run))
+    return tuple(ArchivePackage(word) for word in run.split()[2:])
 
 
 def _with(step: Step) -> dict[str, str]:
@@ -208,7 +212,7 @@ def test_the_cpp_legs_keep_a_compiler_cache_of_their_own() -> None:
         assert "${{ matrix.lane }}" in key
         # The toolchain deb key, verbatim: hashing the compiler by content
         # does not reach the LLVM runtime beside it, and that key pins it.
-        assert _TOOLCHAIN_KEY in key
+        assert toolchain_key(_lane_installed()) in key
 
 
 def test_the_mull_build_is_cached_against_the_toolchain_it_was_built_with() -> None:
@@ -225,7 +229,7 @@ def test_the_mull_build_is_cached_against_the_toolchain_it_was_built_with() -> N
         and str(step.get("uses", "")).startswith("actions/cache")
     ]
     assert len(caches) == 1
-    assert _TOOLCHAIN_KEY in str(_with(caches[0])["key"])
+    assert toolchain_key(_lane_installed()) in str(_with(caches[0])["key"])
 
 
 def test_the_cpp_legs_save_only_the_cache_their_run_used() -> None:

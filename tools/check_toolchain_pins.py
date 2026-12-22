@@ -27,12 +27,21 @@ import re
 import shutil
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
 from typing import Literal, NewType
 
 from tools._common import CommandWord, emit, run_capture
 from tools._progress import reporting
+from tools._toolchain_pins import (
+    GO_PIN_FILE,
+    LLVM_SOURCE,
+    RUST_PIN_FILE,
+    UPSTREAM_CHECK_FILE,
+    go_release,
+    llvm_upstream,
+    rust_channel,
+    upstream_rows,
+)
 
 from aletheia.common_types import ExitStatus, Prose
 
@@ -42,12 +51,9 @@ CompilerVersion = NewType("CompilerVersion", str)
 type Compiler = Literal["go", "rustc", "clang-23"]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-GO_PIN = REPO_ROOT / ".go-version"
-RUST_PIN = REPO_ROOT / "rust-toolchain.toml"
-CLANG_PIN = REPO_ROOT / "cpp" / "toolchain" / "check_upstream.sh"
-# The check's record of LLVM: the source package, then its upstream version.
-_LLVM_ROW = re.compile(r'"llvm-toolchain-23 ([0-9][0-9A-Za-z.+-]*)"')
-_RELEASE = re.compile(r"\d+\.\d+\.\d+")
+GO_PIN = REPO_ROOT / GO_PIN_FILE
+RUST_PIN = REPO_ROOT / RUST_PIN_FILE
+CLANG_PIN = REPO_ROOT / UPSTREAM_CHECK_FILE
 # Each compiler's version argument, and where its report gives the version.
 _ASKED = {
     "go": ("version", re.compile(r"^go version go(\S+) ")),
@@ -63,26 +69,27 @@ class PinError(Exception):
 def go_pin() -> CompilerVersion:
     """Return the Go version ``.go-version`` names."""
     try:
-        text = GO_PIN.read_text(encoding="utf-8").strip()
+        text = GO_PIN.read_text(encoding="utf-8")
     except OSError as error:
         message = f"{GO_PIN.name}: {error}"
         raise PinError(message) from error
-    if not _RELEASE.fullmatch(text):
-        message = f"{GO_PIN.name} names no Go release: {text!r}"
+    release = go_release(Prose(text))
+    if release is None:
+        message = f"{GO_PIN.name} names no Go release: {text.strip()!r}"
         raise PinError(message)
-    return CompilerVersion(text)
+    return CompilerVersion(release)
 
 
 def rust_pin() -> CompilerVersion:
     """Return the Rust channel ``rust-toolchain.toml`` names."""
     try:
-        record = tomllib.loads(RUST_PIN.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as error:
+        text = Prose(RUST_PIN.read_text(encoding="utf-8"))
+    except OSError as error:
         message = f"{RUST_PIN.name}: {error}"
         raise PinError(message) from error
-    channel = record.get("toolchain", {}).get("channel")
-    if not isinstance(channel, str) or not _RELEASE.fullmatch(channel):
-        message = f"{RUST_PIN.name} names no Rust release as its channel: {channel!r}"
+    channel = rust_channel(text)
+    if channel is None:
+        message = f"{RUST_PIN.name} names no Rust release as its channel"
         raise PinError(message)
     return CompilerVersion(channel)
 
@@ -91,14 +98,16 @@ def clang_pin() -> CompilerVersion:
     """Return the LLVM upstream ``check_upstream.sh`` records."""
     shown = CLANG_PIN.relative_to(REPO_ROOT)
     try:
-        found = _LLVM_ROW.findall(CLANG_PIN.read_text(encoding="utf-8"))
+        text = Prose(CLANG_PIN.read_text(encoding="utf-8"))
     except OSError as error:
         message = f"{shown}: {error}"
         raise PinError(message) from error
-    if len(found) != 1:
-        message = f"{shown} records {len(found)} LLVM upstreams, not one"
+    upstream = llvm_upstream(text)
+    if upstream is None:
+        recorded = sum(row.source == LLVM_SOURCE for row in upstream_rows(text))
+        message = f"{shown} records {recorded} LLVM upstreams, not one"
         raise PinError(message)
-    return CompilerVersion(found[0])
+    return CompilerVersion(upstream)
 
 
 def reported(compiler: Compiler, cwd: Path) -> CompilerVersion | None:

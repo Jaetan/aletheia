@@ -6,8 +6,8 @@
 # cpp/toolchain/check_upstream.sh pins, whose source holds these same bytes:
 # apt.llvm.org builds LLVM's release branch, whose version no tag may name
 # yet, so the tag is the newest release holding them.
-tag = "llvmorg-23.1.5"
-toolchain = "23.1.6"
+tag = "llvmorg-23.1.8"
+toolchain = "23.1.8"
 
 # Each file's git blob sha in llvm-project at that tag, by its name here, with
 # its path there beside it.

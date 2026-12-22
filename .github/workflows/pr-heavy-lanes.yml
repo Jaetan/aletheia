@@ -436,7 +436,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/llvm-cache
-          key: clang23-llvm23dev-libstdcxx15-ccache-fish-rpm-noble-v4
+          key: clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315
       - name: Install C++ toolchain + LLVM-23 dev (apt.llvm.org)
         if: env.LANE_SWEEPS != '0'
         run: cpp/toolchain/install.sh ~/llvm-cache clang-23 clang-tidy-23 libclang1-23 libclang-23-dev llvm-23-dev libstdc++-15-dev ccache fish rpm
@@ -467,7 +467,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/mull-bin
-          key: mull23-noble-clang23-llvm23dev-libstdcxx15-ccache-fish-rpm-noble-v4-${{ hashFiles('tools/build_mull.sh', 'tools/mull/*.patch') }}
+          key: mull23-noble-clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315-${{ hashFiles('tools/build_mull.sh', 'tools/mull/*.patch') }}
       - name: Build Mull-23 from source (cache miss)
         if: env.LANE_SWEEPS != '0' && matrix.binding == 'cpp' && steps.mull23.outputs.cache-hit != 'true'
         run: tools/build_mull.sh "${HOME}/mull-bin"
@@ -548,9 +548,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.ccache
-          key: ccache-mutation-${{ matrix.lane }}-clang23-llvm23dev-libstdcxx15-ccache-fish-rpm-noble-v4-${{ github.sha }}
+          key: ccache-mutation-${{ matrix.lane }}-clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315-${{ github.sha }}
           restore-keys: |
-            ccache-mutation-${{ matrix.lane }}-clang23-llvm23dev-libstdcxx15-ccache-fish-rpm-noble-v4-
+            ccache-mutation-${{ matrix.lane }}-clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315-
       # The counters travel with the cache, so a restored one carries every
       # earlier run's hits and misses; zeroed here, the eviction and the report
       # below read this run alone.  The run's start is taken here too, after
@@ -734,7 +734,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ~/.ccache
-          key: ccache-mutation-${{ matrix.lane }}-clang23-llvm23dev-libstdcxx15-ccache-fish-rpm-noble-v4-${{ github.sha }}
+          key: ccache-mutation-${{ matrix.lane }}-clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315-${{ github.sha }}
 
   # ── The C++, Python, Go and Rust verdicts ───────────────────────────────────
   # The C++ legs, the Python and Go shards and the Rust jobs above each sweep
