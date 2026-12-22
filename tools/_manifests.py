@@ -14,7 +14,12 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, NamedTuple, NewType
 
+from packaging.requirements import InvalidRequirement
+from packaging.requirements import Requirement as Pep508Requirement
+
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from aletheia.common_types import Prose
 
 # The text of a manifest, or of one of its lines, as the work tree gives it.
@@ -86,16 +91,6 @@ _FETCH_OPENING = re.compile(r"FetchContent_Declare\s*\(")
 # A dependency that fetches its own dependencies is pinned first, under the
 # content name that dependency's helper expects, which appends `_fetch`.
 _FETCH_NAME_SUFFIX = "_fetch"
-
-# A PEP 508 requirement head: name, optional [extras], optional version spec.
-# Environment markers (``; ...``) are not matched: none of the binding's
-# requirements carry one, and an entry the pattern does not match is refused by
-# its caller rather than misread.
-_REQUIREMENT = re.compile(
-    r"^(?P<name>[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)"
-    + r"(?:\[(?P<extras>[^\]]+)\])?"
-    + r"(?P<spec>\s*[<>=!~][^;]*)?$"
-)
 
 
 def _entry(text: ManifestText, note: ManifestText) -> _Entry:
@@ -227,16 +222,42 @@ def fetched_package(name: FetchName) -> FetchName:
 
 
 def requirement(entry: ManifestText) -> Requirement | None:
-    """Return what the PEP 508 requirement ``entry`` names and states, or None if it is none."""
-    found = _REQUIREMENT.match(entry.strip())
-    if found is None:
+    """Return what the PEP 508 requirement ``entry`` names and states, or None if it is none.
+
+    packaging reads the entry as pip does, and its reading of an edge case is the
+    reading here.  An entry with an environment marker or a URL is not read:
+    none of the binding's requirements carry one, and its caller refuses it
+    rather than bill or gather it without its condition.  The extras come back
+    sorted, and the specifier keeps the clauses in the order the entry writes
+    them, each spelled as packaging spells it.
+    """
+    try:
+        read = Pep508Requirement(entry)
+    except InvalidRequirement:
         return None
-    extras = tuple(
-        ExtraName(extra.strip()) for extra in (found["extras"] or "").split(",") if extra.strip()
-    )
+    if read.marker is not None or read.url is not None:
+        return None
     return Requirement(
-        DistributionName(found["name"]), extras, VersionSpec((found["spec"] or "").strip())
+        DistributionName(read.name),
+        tuple(sorted(ExtraName(extra) for extra in read.extras)),
+        VersionSpec(",".join(str(clause) for clause in read.specifier)),
     )
+
+
+def own_extras(project: DistributionName, entries: Sequence[ManifestText]) -> list[ExtraName]:
+    """Return the extras the requirements ``entries`` name the project ``project`` itself with.
+
+    pip installs a requirement on the project itself, ``aletheia[can,yaml]``, as
+    the extras it names.  They come back entry by entry, each entry's extras
+    sorted, and an entry ``requirement`` does not read names none.
+    """
+    own = normalized(project)
+    named: list[ExtraName] = []
+    for entry in entries:
+        read = requirement(entry)
+        if read is not None and normalized(read.name) == own:
+            named.extend(read.extras)
+    return named
 
 
 def normalized(name: DistributionName) -> DistributionName:

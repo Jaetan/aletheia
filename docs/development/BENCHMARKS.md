@@ -30,7 +30,7 @@ Throughput reads `--frames` and `--runs`, latency reads `--frames` as its operat
 ~~~bash
 # Prerequisites (one-time)
 cabal run shake -- build                                                # libaletheia-ffi.so
-source python/.venv/bin/activate && (cd python && pip install -e '.[dev]')  # Python binding
+source python/.venv/bin/activate && (cd python && pip install -e '.[dev,mutation]')  # Python binding
 cmake -S cpp -B cpp/build -DCMAKE_C_COMPILER=clang-23 -DCMAKE_CXX_COMPILER=clang++-23  # configure C++ (Clang 23)
 # `go` and `cargo` on PATH; the runner builds those benchmarks itself.
 

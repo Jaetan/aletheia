@@ -86,6 +86,11 @@ dev = [
     # the gates were checked on; pytest-markdown-docs requires a markdown-it-py
     # below 4 as well, so the line moves once it allows the next.
     "markdown-it-py>=3.0.0,<4",
+    # packaging is the reader of PEP 508 requirements and PEP 440 versions that
+    # pip itself uses: tools/_manifests.py reads each requirement of this file
+    # with it, and tools/check_venv_ranges.py holds what this venv installs to
+    # each range here.  The bound is the major line the readers were checked on.
+    "packaging>=26.4,<27",
     # AGENTS.md Python cat 14(f) requires test-isolation runs via
     # ``pytest --random-order --random-order-bucket=package`` alongside the
     # deterministic lane.  Both must stay green.
@@ -130,7 +135,7 @@ dev = [
     # select (often NOT the version apt installs).  Pinning the pip binary makes
     # the gate byte-identical on every contributor + CI; run_ci routes the gate
     # through ``python/.venv/bin/clang-format`` rather than a bare PATH lookup.
-    "clang-format>=23.1.5,<23.2",
+    "clang-format>=23.1.8,<23.2",
     # cmakelang provides cmake-lint, which drives the CMake gate.  Pinned and
     # taken from the venv for the same reason as clang-format above: a lint
     # tool's findings are version-specific, and the CI runners carry no
@@ -593,6 +598,7 @@ pytest_add_cli_args = [
     "--ignore=tests/test_check_tests_alone.py",
     "--ignore=tests/test_cpp_catch_order.py",
     "--ignore=tests/test_toolchain_pins.py",
+    "--ignore=tests/test_check_venv_ranges.py",
     "--ignore=tests/test_iwyu_reader_build.py",
     "--ignore=tests/test_prune_actions_cache.py",
     "--ignore=tests/test_cpp_scratch.py",

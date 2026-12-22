@@ -242,14 +242,16 @@ package's whole suite; `docs/MUTATION_BENCH.yaml` records the substitution.
 
 ## Installation
 
-The mutation lane is opt-in only, so the tooling is NOT in the project's
-default `[dev]` extras.  Install once:
+The mutation lane is opt-in, and so are the Go, C++ and Rust tools it runs.
+Its Python tool is not: the commit hook and every sweep hold the one venv to
+the ranges of the `[mutation]` extra as they hold `[dev]`'s, so the venv
+installs both.  Install once:
 
 ### Python: `mutmut`
 
 ~~~bash
 cd python
-.venv/bin/pip install -e '.[mutation]'
+.venv/bin/pip install -e '.[dev,mutation]'
 .venv/bin/mutmut --version    # expect the version pyproject.toml pins
 ~~~
 

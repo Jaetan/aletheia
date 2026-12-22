@@ -365,13 +365,13 @@ def _check_python_tools() -> tuple[Path, Path] | str:
     if not venv_python.is_file():
         return (
             "python/.venv not found; run `python3 -m venv python/.venv && "
-            + "python/.venv/bin/pip install -e python/.[dev,mutation]`"
+            + "python/.venv/bin/pip install -e 'python/.[dev,mutation]'`"
         )
     mutmut_bin = REPO_ROOT / "python" / ".venv" / "bin" / "mutmut"
     if not mutmut_bin.is_file():
         return (
             "mutmut not installed in venv; run "
-            + "`python/.venv/bin/pip install -e 'python/.[mutation]'`"
+            + "`python/.venv/bin/pip install -e 'python/.[dev,mutation]'`"
         )
     lib = REPO_ROOT / "build" / "libaletheia-ffi.so"
     if not lib.is_file():
