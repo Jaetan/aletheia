@@ -65,17 +65,11 @@ excel = ["openpyxl>=3.1.5"]
 all = ["aletheia[can,yaml,excel]"]
 dev = [
     "aletheia[all]",
-    # Upper bounds guard against the next major — AGENTS.md hard-gates the
-    # review cycle on pylint reporting no message and basedpyright 0/0/0, so a breaking
-    # major release would silently regress CI.  Bump the upper bound
+    # Upper bounds guard against the next major, whose breaking changes would
+    # turn a gate red on the next fresh venv.  Bump the upper bound
     # (and re-verify the gates) on a new major rather than floating.
     #
     # Gate mapping (which upper bound protects which CI check):
-    #   pylint                — protects the ``pylint aletheia/`` no-message gate
-    #   basedpyright          — protects the ``basedpyright aletheia/`` 0/0/0 gate
-    #   ruff                  — protects the ``ruff check`` / ``ruff format`` (select=ALL)
-    #                           gate; ruff is pre-1.0 so new lint rules land in minor
-    #                           bumps — hence a minor-level upper bound, not major-level
     #   pytest                — protects the ``pytest tests/`` exit code
     #   pytest-cov            — protects coverage report shape (AGENTS.md R/N)
     #   pytest-markdown-docs  — protects the AGENTS.md Cat 32 doc-example gate
@@ -105,13 +99,22 @@ dev = [
     # draws what CI draws, and a bump of this pin is the one change that can
     # move the sample.
     "hypothesis==6.170.17",
-    "pylint>=4.1.4,<5",
-    "basedpyright>=1.40.2,<2",
-    # ruff drives the ruff(ALL) lint + format gate; minor-level pin, because
-    # ruff is pre-1.0 and new rules land in minor bumps, so a minor bump is a
-    # deliberate act that reads the new findings.  The floor also carries STABLE
-    # py314 lint-target support, which ruff has had since 0.15.
-    "ruff>=0.17.6,<0.18",
+    # The tools of the lint gates, each pinned to one release: a tool's findings
+    # are the gate, and under a range a fresh venv, as every CI run makes, takes
+    # a release this one does not hold, whose new findings turn CI red over
+    # unchanged code.  A release comes in through a pull request that moves its
+    # pin, whose own CI reads the new findings; tests/test_lint_tool_pins.py
+    # refuses a range here.
+    #
+    # pylint and its parser astroid move together, and are held below 4.2 and
+    # 4.4: under astroid 4.4 pylint calls a value of an optional NewType, once an
+    # assert has shown it is not None, one that supports neither ``in`` nor a
+    # subscript, and pylint 4.2 refuses a bytes default of ``os.environb.get``.
+    # Both are correct code.  Their pins move to a release that reads it so.
+    "pylint==4.1.5",
+    "astroid==4.3.4",
+    "basedpyright==1.40.2",
+    "ruff==0.17.8",
     # AGENTS.md Python cat 25 long-run sub-check — psutil drives
     # ``python/benchmarks/stability.py`` (the RSS, and the process filesystem
     # whose descriptor directory the fd count lists).  Keep in [dev] so the
@@ -642,6 +645,7 @@ pytest_add_cli_args = [
     "--ignore=tests/test_sbom_generate.py",
     "--ignore=tests/test_check_sbom_coverage.py",
     "--ignore=tests/test_manifests.py",
+    "--ignore=tests/test_lint_tool_pins.py",
     "--ignore=tests/test_docs_arm_ledger_versions.py",
     "--ignore=tests/test_docs_arm_prerequisite_pins.py",
     "--ignore=tests/test_docs_arm_go_module_major.py",

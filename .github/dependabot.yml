@@ -32,14 +32,23 @@ updates:
       - "dependencies"
       - "python"
     # Every Python bump in one weekly pull request, so one CI round takes them
-    # all.  markdown-it-py stays out, in a pull request of its own: its next
-    # major waits on pytest-markdown-docs allowing it (python/pyproject.toml).
+    # all.  Two stay out, so that a release the tree cannot take holds back no
+    # other bump: markdown-it-py, whose next major waits on pytest-markdown-docs
+    # allowing it, and pylint with its parser astroid, which move together and
+    # wait on a release that reads the tree's correct code as correct
+    # (python/pyproject.toml).
     groups:
       python:
         patterns:
           - "*"
         exclude-patterns:
           - "markdown-it-py"
+          - "pylint"
+          - "astroid"
+      pylint:
+        patterns:
+          - "pylint"
+          - "astroid"
     ignore:
       # mutmut is pinned to one exact version because the mutation lane's
       # baseline is a measured mutant count: two releases in one major
