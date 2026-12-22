@@ -120,12 +120,8 @@ jobs:
           # 5m51s on run 42744190696, and the whole-tree census the first leg
           # takes when what slices the mutants moves, 6m35s on run
           # 44052235766, 58m40s; the legs share one budget because which slice
-          # is slowest moves with the surface.  Go: the cold run stopped one
-          # shard 19m21s into its sweep, after a 30m53s setup, so that shard's
-          # slowest sweep is unrecorded; its fastest, 13m46s on run
-          # 44052235766, times the widest spread one leg's sweep has shown
-          # across these runs, 1.92 (`cpp-2`, 18m56s against 9m52s), is
-          # 26m25s, plus 30m53s, 57m18s.
+          # is slowest moves with the surface.  Go: 18m38s on run 51045821412
+          # plus 30m53s, 49m31s.
           # Each budget is the slowest recorded, so a faster run leaves it
           # where it is; it is re-taken when the mutation surface changes or
           # a run exceeds it, from `elapsed_s` in the lane's summary.json (a
@@ -158,7 +154,7 @@ jobs:
             python_shard: ''
             go_shard: '1'
             rust_job: ''
-            timeout: 60
+            timeout: 50
             skip_python: '1'
             skip_go: ''
             skip_cpp: '1'
@@ -169,7 +165,7 @@ jobs:
             python_shard: ''
             go_shard: '2'
             rust_job: ''
-            timeout: 60
+            timeout: 50
             skip_python: '1'
             skip_go: ''
             skip_cpp: '1'
