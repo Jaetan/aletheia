@@ -16,6 +16,10 @@ C++ slices union to the whole tree's census, how cargo-mutants deals its shards
 and what mutmut cannot mutate, and run only with the mutation lane, since each
 needs its lane's tool.  One holds the machine itself to the Go and the Rust the
 tree pins, on every run.
+
+One more holds the one venv to the ranges ``python/pyproject.toml`` asks for
+what CI's venvs install, on every run: a local venv keeps what its last
+install resolved, while CI installs the newest release each range admits.
 """
 
 from __future__ import annotations
@@ -42,6 +46,13 @@ def register_tool_fact_steps(runner: Runner) -> None:
     runner.step(
         "check-toolchain-pins",
         [runner.python, "-m", "tools.check_toolchain_pins"],
+        cwd=runner.repo_root,
+    )
+    # The venv gate reads one file and the venv's metadata, so the pre-commit
+    # tier runs it too.
+    runner.step(
+        "check-venv-ranges",
+        [runner.python, "-m", "tools.check_venv_ranges"],
         cwd=runner.repo_root,
     )
     # Two dumps of the configuration, compile-free and read from the index's

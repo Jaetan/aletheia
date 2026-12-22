@@ -270,7 +270,7 @@ in the project's `[dev]` extras) for the Python harness; Go and C++
 harnesses use stdlib facilities only.  Install via:
 
 ~~~bash
-cd python && .venv/bin/pip install -e '.[dev]'
+cd python && .venv/bin/pip install -e '.[dev,mutation]'
 ~~~
 
 **Mutation lane (`--mutation`)** — needs four tools (one per binding).
@@ -279,7 +279,8 @@ full procedure including baseline-management; quick install:
 
 ~~~bash
 # Python: mutmut (~250 KB, pip-installable into the venv)
-cd python && .venv/bin/pip install -e '.[mutation]'
+# The commit hook holds the venv to [mutation]'s pin as it does [dev]'s.
+cd python && .venv/bin/pip install -e '.[dev,mutation]'
 
 # Go: gremlins at the version docs/MUTATION_BENCH.yaml pins; the runner refuses
 # any other (a Go module; lands in ~/go/bin).

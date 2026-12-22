@@ -38,6 +38,7 @@ from tools._manifests import (
     go_requires,
     go_uses,
     normalized,
+    own_extras,
     requirement,
 )
 
@@ -379,10 +380,16 @@ def test_fetched_package_strips_one_trailing_fetch_suffix_only(
             ),
         ),
         (
-            ManifestText("aletheia[can,,yaml]"),
+            ManifestText("aletheia[yaml,xlsx,excel,dev,can,all]"),
             _requirement(
-                DistributionName("aletheia"), (ExtraName("can"), ExtraName("yaml")), VersionSpec("")
+                DistributionName("aletheia"),
+                tuple(ExtraName(e) for e in ("all", "can", "dev", "excel", "xlsx", "yaml")),
+                VersionSpec(""),
             ),
+        ),
+        (
+            ManifestText("aletheia[]"),
+            _requirement(DistributionName("aletheia"), (), VersionSpec("")),
         ),
         (
             ManifestText("pyyaml>=6.0.3"),
@@ -390,7 +397,7 @@ def test_fetched_package_strips_one_trailing_fetch_suffix_only(
         ),
         (
             ManifestText("  pytest >= 8.0, <10  "),
-            _requirement(DistributionName("pytest"), (), VersionSpec(">= 8.0, <10")),
+            _requirement(DistributionName("pytest"), (), VersionSpec(">=8.0,<10")),
         ),
         (
             ManifestText("python-can"),
@@ -415,7 +422,10 @@ def test_fetched_package_strips_one_trailing_fetch_suffix_only(
 def test_requirement_returns_its_name_extras_and_spec(
     entry: ManifestText, expected: Requirement
 ) -> None:
-    """The name, every non-empty extra stripped, and the specifier stripped, empty when absent."""
+    """The name, its extras sorted, and the range's clauses in written order, empty when absent.
+
+    packaging reads the entry, so each clause is spelled as packaging spells it.
+    """
     assert requirement(entry) == expected
 
 
@@ -428,7 +438,7 @@ def test_requirement_returns_its_name_extras_and_spec(
             "",
             "-leading",
             "trailing-",
-            "aletheia[]",
+            "aletheia[can,,yaml]",
             "pyyaml; python_version<'3.15'",
             "pkg @ https://example.com/pkg.whl",
         ]
@@ -437,6 +447,32 @@ def test_requirement_returns_its_name_extras_and_spec(
 def test_requirement_returns_none_for_an_entry_it_does_not_read(entry: ManifestText) -> None:
     """An entry that is no name, or carries a marker or a URL, is not read."""
     assert requirement(entry) is None
+
+
+def test_own_extras_are_those_each_requirement_on_the_project_names_in_entry_order() -> None:
+    """A requirement on the project, its name matched as PEP 503 normalises it, gives its extras.
+
+    A requirement on another distribution, or an entry that is no requirement,
+    names none.
+    """
+    entries = [
+        ManifestText("Aletheia[yaml,can]"),
+        ManifestText("pyyaml>=6.0.3"),
+        ManifestText("other[dev]"),
+        ManifestText("???bogus"),
+        ManifestText("ALETHEIA[excel]"),
+    ]
+    assert own_extras(DistributionName("aletheia"), entries) == [
+        ExtraName("can"),
+        ExtraName("yaml"),
+        ExtraName("excel"),
+    ]
+
+
+def test_a_requirement_on_the_project_naming_no_extra_gives_none() -> None:
+    """The project named bare, beside other requirements, names no extra."""
+    entries = [ManifestText("aletheia"), ManifestText("pytest>=9.2.0,<10")]
+    assert not own_extras(DistributionName("aletheia"), entries)
 
 
 @pytest.mark.parametrize(
@@ -489,7 +525,7 @@ def test_a_quoted_module_path_is_returned_unquoted() -> None:
 
 
 def test_a_requirement_with_a_marker_after_its_spec_is_not_read() -> None:
-    """The module states markers are not matched, so a marker entry is refused, never misread."""
+    """An entry with a marker is refused, never read without its condition."""
     assert requirement(ManifestText("pyyaml>=6.0.3; python_version<'3.15'")) is None
 
 

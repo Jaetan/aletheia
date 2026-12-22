@@ -122,7 +122,8 @@ HEAVY_STEPS: frozenset[str] = frozenset(
 # and ``git ls-files`` reads the INDEX:
 # exactly the staged content the pre-commit tier is defined over.  So does
 # ``check-clang-format-config``: two dumps of the pinned clang-format's
-# configuration and a read of ``cpp/.clang-format``.
+# configuration and a read of ``cpp/.clang-format``.  And ``check-venv-ranges``:
+# a read of ``python/pyproject.toml`` and of the venv's installed metadata.
 FAST_STEPS: frozenset[str] = frozenset(
     {
         "check-spdx-headers",
@@ -134,6 +135,7 @@ FAST_STEPS: frozenset[str] = frozenset(
         "check-cpp-library-search",
         "check-no-memory-citations",
         "check-venv-convention",
+        "check-venv-ranges",
         "check-cpp-index-loops",
         "check-precise-hints",
         "check-test-determinism",

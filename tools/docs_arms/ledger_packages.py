@@ -48,6 +48,7 @@ from tools._manifests import (
     go_requires,
     go_uses,
     normalized,
+    own_extras,
     requirement,
 )
 from tools.docs_arms import BUILDING_GUIDE, Unread, missing, read_tracked, section_rows
@@ -227,12 +228,11 @@ def _rust(root: Path, tracked: Sequence[RelPath], guide: Prose) -> list[Prose]:
 
 def _gathered(project: _Project) -> list[ExtraName] | None:
     """Return the extras the gathering extra names the project with, or None when it names none."""
-    own = normalized(project.get("name", DistributionName("")))
-    for entry in project.get("optional-dependencies", {}).get(GATHERING_EXTRA, []):
-        read = requirement(entry)
-        if read is not None and normalized(read.name) == own and read.extras:
-            return list(read.extras)
-    return None
+    entries = project.get("optional-dependencies", {}).get(GATHERING_EXTRA, [])
+    extras = own_extras(project.get("name", DistributionName("")), entries)
+    if not extras:
+        return None
+    return extras
 
 
 def _runtime(project: _Project, rows: list[_markdown.Row]) -> list[Prose]:

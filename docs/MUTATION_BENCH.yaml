@@ -27,7 +27,7 @@ bindings:
     tool: mutmut
     version: "==3.8.1"
     install: |
-      python/.venv/bin/pip install -e 'python/.[mutation]'
+      python/.venv/bin/pip install -e 'python/.[dev,mutation]'
     hot_path:
       # The cat 14(g) Python list: the client with its binary, streaming and
       # reply-reading parts, the FFI backend, the DBC converter, the YAML

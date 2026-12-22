@@ -894,3 +894,47 @@ def test_run_python_refuses_a_merge_naming_no_shards_and_a_stage_that_is_none(
     )
     monkeypatch.setenv(PYTHON_STAGE_ENV, "3")
     assert str(mutation_run.run_python(tmp_path).error).startswith(f"{PYTHON_STAGE_ENV}='3'")
+
+
+_VENV_PYTHON = RelPath("python/.venv/bin/python3")
+_MUTMUT = RelPath("python/.venv/bin/mutmut")
+
+
+@pytest.mark.parametrize(
+    ("planted", "refusal"),
+    [
+        (
+            (),
+            Prose(
+                "python/.venv not found; run `python3 -m venv python/.venv && "
+                + "python/.venv/bin/pip install -e 'python/.[dev,mutation]'`"
+            ),
+        ),
+        (
+            (_VENV_PYTHON,),
+            Prose(
+                "mutmut not installed in venv; run "
+                + "`python/.venv/bin/pip install -e 'python/.[dev,mutation]'`"
+            ),
+        ),
+        (
+            (_VENV_PYTHON, _MUTMUT),
+            Prose(
+                "libaletheia-ffi.so not found at {root}/build/libaletheia-ffi.so;"
+                + " run `cabal run shake -- build` first"
+            ),
+        ),
+    ],
+    ids=["no venv", "no mutmut", "no library"],
+)
+def test_run_python_names_the_first_missing_tool_and_the_command_that_brings_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, planted: tuple[RelPath, ...], refusal: Prose
+) -> None:
+    """The whole lane, run on a tree that lacks a tool, refuses it with the command to run."""
+    for name in planted:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        _ = (tmp_path / name).write_bytes(b"")
+    monkeypatch.delenv(PYTHON_STAGE_ENV, raising=False)
+    monkeypatch.setattr(mutation_run, "REPO_ROOT", tmp_path)
+    report = mutation_run.run_python(tmp_path / "artifacts")
+    assert (report.binding, report.error) == ("python", refusal.format(root=tmp_path))
