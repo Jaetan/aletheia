@@ -17,6 +17,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING
 
 import pytest
+import yaml
 
 from aletheia import ValidationError
 from aletheia.checks import signal, when
@@ -617,3 +618,28 @@ class TestLoaderHardening:
         """)
         )
         assert len(result) == 1
+
+    def test_nested_merges_build_each_pair_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A mapping that merges another one twice takes each of its pairs once.
+
+        A reader that takes them twice doubles the pairs, and the memory they
+        hold, at each nested merge, so a short file exhausts its host.
+        """
+        built: list[yaml.MappingNode] = []
+        flatten = yaml.SafeLoader.flatten_mapping
+
+        def recorded(loader: yaml.SafeLoader, node: yaml.MappingNode) -> None:
+            flatten(loader, node)
+            built.append(node)
+
+        monkeypatch.setattr(yaml.SafeLoader, "flatten_mapping", recorded)
+        document = textwrap.dedent("""\
+            checks: []
+            m0: &m0 {a: 1}
+            m1: &m1 {<<: [*m0, *m0]}
+            m2: &m2 {<<: [*m1, *m1]}
+            m3: &m3 {<<: [*m2, *m2]}
+        """)
+        assert not load_checks(document)
+        # The document holds its five keys, and each mapping in it one pair.
+        assert {len(node.value) for node in built} == {5, 1}

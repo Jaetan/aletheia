@@ -357,6 +357,10 @@ The format follows [Keep a Changelog 1.1.0][kac] and the project adheres to
 
 ### Fixed
 
+- **The YAML extra asks for PyYAML 6.0.5.** Under 6.0.3, each nested merge key
+  of a checks file doubled the memory `load_checks` takes, so a file of a few
+  hundred bytes could exhaust the host.
+
 - **The Excel module resolves outside the Go workspace.** It requires the core
   module at a version GitHub serves, so `go list -m all` outside the repository
   no longer fails.
