@@ -14,8 +14,6 @@ import Development.Shake.FilePath
 import System.Directory (getCurrentDirectory)
 import qualified System.Directory as SysDir
 import Data.List (isInfixOf, isPrefixOf, intercalate, sort, stripPrefix)
-import Data.Maybe (listToMaybe)
-import Data.Char (isDigit)
 import Control.Monad (when, unless)
 import Control.Exception (evaluate)
 import GHC.Conc (getNumProcessors)
@@ -77,47 +75,23 @@ spliceMalonzoModules old modules =
                         modLines = map (indent ++) modules
                     in unlines (before ++ [beginLine] ++ modLines ++ [indent ++ malonzoEndMarker] ++ afterEnd)
 
--- | Memory-aware GHC job count for the FFI build.  Each `cabal build -jN` worker
--- is a GHC process that can reach the per-worker `-M3G` ceiling, so a naive
--- `-j <cores>` risks `cores × 3 GiB` and OOMs small CI runners (the old `-j16`
--- = up to 48 GiB).  Cap -j at BOTH the core count and available-RAM ÷ 3 GiB,
--- read at run time (never hardcoded — GHA runner specs drift).  Mirrors the
--- runtime detection in tools/_resources.py.
-ffiBuildJobs :: IO Int
-ffiBuildJobs = do
-    cores <- getNumProcessors
-    memAvailMB <- readMemAvailableMB
-    let perWorkerMB = 3072  -- the -M3G per-worker ceiling
-    pure $ max 1 (min cores (memAvailMB `div` perWorkerMB))
+-- | How many modules GHC compiles at once when the kernel builds from empty: one
+-- for each CPU the build was given, and at most eight, since twenty saved under
+-- 5 % of the time eight took when measured.  The modules share one process and
+-- its heap cap, so the count needs no share of the machine's memory.
+modulesAtOnce :: IO Int
+modulesAtOnce = min 8 <$> getNumProcessors
 
--- | Available system memory in MiB, parsed from /proc/meminfo's MemAvailable
--- line (reported in kB).  Returns a conservative 4096 MiB when the file or line
--- is absent (non-Linux / locked-down host) so the -j math degrades safely
--- rather than dividing by a stale-huge number.
-readMemAvailableMB :: IO Int
-readMemAvailableMB = do
-    exists <- SysDir.doesFileExist "/proc/meminfo"
-    if not exists
-        then pure 4096
-        else do
-            contents <- readFile "/proc/meminfo"
-            -- Accept only an all-digit token so `read` below cannot throw on an
-            -- unexpected /proc/meminfo line; a non-numeric or absent value
-            -- yields Nothing -> the 4096 MiB safe fallback (this function is
-            -- meant to degrade gracefully on unusual hosts, never crash Shake).
-            let kb = listToMaybe
-                    [ kbStr
-                    | line <- lines contents
-                    , "MemAvailable:" `isPrefixOf` line
-                    , kbStr <- take 1 (drop 1 (words line))
-                    , not (null kbStr) && all isDigit kbStr
-                    ]
-            pure $ maybe 4096 ((`div` 1024) . read) kb
+-- | Whether a file holds a byte.  An absent file and an empty one hold none.
+holdsBytes :: FilePath -> IO Bool
+holdsBytes path = do
+    exists <- SysDir.doesFileExist path
+    if exists then (> 0) <$> SysDir.getFileSize path else pure False
 
--- | Written by the rule that deletes what the C header feeds, and needed by the
--- library's rule, so the deletion happens before cabal runs.
-shimHeaderStamp :: FilePath
-shimHeaderStamp = "build/shim-header.stamp"
+-- | Written by the rule that deletes what the C header and the C compiler feed,
+-- and needed by the library's rule, so the deletion happens before cabal runs.
+shimCStamp :: FilePath
+shimCStamp = "build/shim-c.stamp"
 
 -- | The stand-in kernels the bindings' tests load in place of the library: one
 -- at an ABI version no binding was written against, one exporting the version
@@ -234,20 +208,26 @@ libraryRules = do
                 putInfo $ "Updated " ++ cabalPath ++ " ("
                         ++ show (length modules) ++ " MAlonzo modules listed)."
 
-    -- What the C header feeds is rebuilt when the header changes.  cabal re-runs
-    -- when `include/aletheia.h` changes, the .cabal listing it among its
-    -- extra-source-files, but it recompiles a C source only when the .c file
-    -- changed and re-runs hsc2hs only when the .hsc did: an edit to the header
-    -- alone would link the old ABI version and the old structure layouts.  So
-    -- when the header's content changes this rule deletes every output built
-    -- from it, the objects of the shim's C sources and the modules hsc2hs
-    -- writes, and cabal builds them again.  The stamp lists what was deleted.
-    shimHeaderStamp %> \out -> do
+    -- What the C header and the C compiler feed is rebuilt when either changes.
+    -- cabal recompiles a C source only when the .c file changed and re-runs
+    -- hsc2hs only when the .hsc did: an edit to the header alone would link the
+    -- old ABI version and the old structure layouts, and a compiler upgraded
+    -- where it stands would leave the objects the one before it made.  So when
+    -- the header's content or the compiler's version changes this rule deletes
+    -- every output built from them, the objects of the shim's C sources and the
+    -- modules hsc2hs writes, and cabal builds them again.  It deletes cabal's
+    -- record of each build too: with the record cabal looks again for an edited
+    -- header, which the .cabal lists among its extra-source-files, and not for
+    -- another program at the compiler's path.  The stamp lists what was deleted.
+    shimCStamp %> \out -> do
         need ["haskell-shim/include/aletheia.h"]
+        cc <- shimCCompiler
+        _ <- askOracle (CompilerVersion cc)
         cSources <- getDirectoryFiles "haskell-shim" ["cbits/*.c", "test/*.c"]
         hscSources <- getDirectoryFiles "haskell-shim/src" ["//*.hsc"]
         let built = [takeFileName c -<.> ext | c <- cSources, ext <- ["o", "dyn_o"]]
                  ++ [h -<.> "hs" | h <- hscSources]
+                 ++ ["cache/build"]
             tree = "haskell-shim/dist-newstyle"
         treeExists <- liftIO $ SysDir.doesDirectoryExist tree
         derived <- if treeExists
@@ -284,7 +264,7 @@ libraryRules = do
         _ <- askOracle (CompilerVersion ghc)
         cc <- shimCCompiler
         _ <- askOracle (CompilerVersion cc)
-        need [ shimHeaderStamp
+        need [ shimCStamp
              , shimProject
              , "haskell-shim/src/AletheiaFFI.hs"
              , "haskell-shim/src/AletheiaFFI/Marshal.hs"
@@ -327,40 +307,51 @@ libraryRules = do
         -- enabling debug info on a downstream rebuild.  C++ binding gets the
         -- equivalent flag in cpp/CMakeLists.txt.
         repoRoot <- liftIO getCurrentDirectory
-        -- Memory-aware GHC job count.  Each `-jN` worker is a GHC process that
-        -- can reach the per-worker `+RTS -M3G -RTS` ceiling (the tripwire —
-        -- typical MAlonzo modules compile in 0.3-1 GB; 3G fails fast on
-        -- pathological growth).  A naive `-j <cores>` would risk cores × 3 GB
-        -- and OOM a small CI runner (the old fixed `-j16` = up to 48 GB), so
-        -- `ffiBuildJobs` caps -j at BOTH the core count and available-RAM ÷ 3 GB,
-        -- read at run time from /proc/meminfo + getNumProcessors — never
-        -- hardcoded, mirroring tools/_resources.py (GHA runner specs drift).
         -- -A64M raises GHC's nursery from the 4 MB default for a slight
-        -- throughput win.  Wrap the RTS value in `[String]` so Shake's `cmd_`
-        -- does NOT whitespace-split it (otherwise `+RTS`, `-A64M`, `-M3G`,
+        -- throughput win; -M3G is the tripwire that stops a pathological growth
+        -- of the one GHC process.  Wrap the RTS value in `[String]` so Shake's
+        -- `cmd_` does NOT whitespace-split it (otherwise `+RTS`, `-A64M`, `-M3G`,
         -- `-RTS` become separate argv entries and cabal rejects them).
-        jobs <- liftIO ffiBuildJobs
-        putInfo $ "GHC build parallelism: -j" ++ show jobs
-               ++ " (cores × available-RAM÷3GB cap)"
-        cmd_ (Cwd "haskell-shim") "cabal" "build" ("-j" ++ show jobs)
-            ("--ghc-options=-optc-ffile-prefix-map=" ++ repoRoot ++ "=.")
-            ["--ghc-options=+RTS -A64M -M3G -RTS"]
-            "aletheia-ffi"
+        let shimBuild :: [String] -> Action ()
+            shimBuild pass = cmd_ (Cwd "haskell-shim") "cabal" "build" pass
+                ("--ghc-options=-optc-ffile-prefix-map=" ++ repoRoot ++ "=.")
+                ["--ghc-options=+RTS -A64M -M3G -RTS"]
+                "aletheia-ffi"
 
-        -- Copy the .so the build above made.  cabal keeps a SEPARATE
+        -- `cabal list-bin` names the one library of the project's current
+        -- configuration, the compiler and the optimization level the builds
+        -- below use, whether or not it is built.  cabal keeps a SEPARATE
         -- dist-newstyle tree per compiler, package version and optimization
-        -- level, so searching the trees finds a stale sibling beside the
+        -- level, so a search of the trees would find a stale sibling beside the
         -- current build (verified: a search shipped a Jun-build .so under a
         -- bumped version, and an -O2 build beside the -O1 one made it
-        -- ambiguous).  `cabal list-bin` names the one library of the project's
-        -- current configuration, the compiler and the optimization level the
-        -- build above used, so no sibling is ever a candidate.  (`dist`
-        -- additionally prunes stale trees up front.)
+        -- ambiguous).  (`dist` additionally prunes stale trees up front.)
         Stdout listed <- cmd (Cwd "haskell-shim") "cabal" "list-bin" "aletheia-ffi"
         let built = case reverse (filter (not . null) (map strip (lines listed))) of
                 path : _ -> path
                 []       -> error "`cabal list-bin aletheia-ffi` names no library"
-        present <- liftIO $ SysDir.doesFileExist built
+
+        -- From empty, a pass of its own compiles the modules side by side and
+        -- links nothing, and the build after it links.  GHC links objects in the
+        -- order their modules finished, so a library linked by the pass itself
+        -- would hold the same objects in another order on every build, where the
+        -- same sources must give the same bytes.  cabal's `-j` counts packages
+        -- and this is one package: `--semaphore` is what reaches GHC's modules.
+        -- cabal moves the library into place whether or not it was linked, so an
+        -- empty file stands there for the pass; it counts as no library, so a
+        -- build stopped before the link starts here again.  A tree that holds a
+        -- library compiles what changed one module at a time: after most edits
+        -- that is less work than a second start of cabal and GHC.
+        held <- liftIO $ holdsBytes built
+        unless held $ do
+            jobs <- liftIO modulesAtOnce
+            putInfo $ "Compiling the kernel's modules, " ++ show jobs ++ " at once..."
+            liftIO $ SysDir.createDirectoryIfMissing True (takeDirectory built)
+            liftIO $ writeFile built ""
+            shimBuild ["--semaphore", "-j" ++ show jobs, "--ghc-options=-no-link"]
+        shimBuild []
+
+        present <- liftIO $ holdsBytes built
         unless present $
             error $ "`cabal list-bin aletheia-ffi` names " ++ built
                     ++ ", which the build did not make (did `cabal build aletheia-ffi` run?)."

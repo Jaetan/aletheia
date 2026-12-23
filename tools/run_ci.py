@@ -36,9 +36,9 @@ serially (default) or concurrently (``--parallel`` — see
 pass: a step names, as its ``needs``, the build or the earlier steps of its
 lane whose output it reads, and the summary counts and names each step not
 run with the step it needed.  ``--lanes`` runs the named
-lanes alone, ``build`` still first: full CI runs the sweep in two parts on two
-runners (``.github/workflows/pr-full-ci.yml``), and a sweep of some lanes
-records no build-source digest.  The always-on steps, by lane:
+lanes alone, ``build`` still first: full CI runs the sweep in parts, each on a
+runner of its own (``.github/workflows/pr-full-ci.yml``), and a sweep of some
+lanes records no build-source digest.  The always-on steps, by lane:
 
   Agda gates:
     - build           — produces libaletheia-ffi.so with a plain
@@ -75,7 +75,7 @@ records no build-source digest.  The always-on steps, by lane:
     - Python pytest -X dev (Cat 34a; surfaces ResourceWarning, debug asyncio,
       deprecation noise)
     - Python pytest --random-order (Cat 14f test-isolation; AGENTS.md "both
-      lanes must stay green")
+      lanes must stay green"), the two in a lane beside the deterministic one
     - Go test -race
     - C++ ctest, after the test tree's configure and build, each a step
     - Rust cargo test, after a step building each crate's tests (FFI
@@ -93,7 +93,8 @@ records no build-source digest.  The always-on steps, by lane:
     - gofmt -l + go vet (Go)
     - clang-format --dry-run --Werror (C++)
     - clang-tidy -p build-tidy, after that tree's configure (C++ — mandatory
-      per AGENTS.md § Step 4)
+      per AGENTS.md § Step 4); every other gate reading a compile database
+      reads that tree's or one of its own lane's (tools/_cpp_trees.py)
     - Rust cargo fmt --check + clippy -D warnings
   GHA meta-checks:
     - actionlint (workflow YAML lint, skipped if not installed)
@@ -178,8 +179,9 @@ from typing import TYPE_CHECKING, NamedTuple, NewType, TextIO
 
 from tools import _run_ci_options
 from tools._ci_progress import progress_of
-from tools._ci_steps import BUILD_STALENESS_STEP, FAST_STEPS, HEAVY_STEPS, register_all_steps
-from tools._common import GateName, emit, find_executable, git_toplevel
+from tools._ci_steps import FAST_STEPS, HEAVY_STEPS, STEPS_AFTER_THE_LANES, register_all_steps
+from tools._common import BUILD_STEP, GateName, emit, find_executable, git_toplevel
+from tools._cpp_trees import RUNS_AFTER
 from tools._records import UnusableRecordsDirError, environment, records_dir
 from tools._resources import cpu_budget
 from tools._run_ci_options import LaneName, OptInOptions
@@ -281,11 +283,11 @@ def _now_utc() -> dt.datetime:
 
 
 class Partition(NamedTuple):
-    """The registered steps as a sweep runs them: the build, the lanes, the staleness gate."""
+    """The registered steps as a sweep runs them: the build, the lanes, the steps after them."""
 
     build: Step | None
     lanes: list[list[Step]]
-    last: Step | None
+    after: list[Step]
 
 
 @dataclass(frozen=True)
@@ -480,8 +482,9 @@ class Runner:
         ``cmd`` is an argv list (run directly) or a string (via ``/bin/sh -c``
         for lanes that need pipes / globs / redirection).  ``lane`` groups steps
         that share mutable toolchain state — serial within a lane, concurrent
-        across lanes.  Left default, ``lane`` is inferred from the toolchain
-        directory the cwd lies in, the first one below the repository root
+        across lanes but for those ``RUNS_AFTER`` names.  Left default,
+        ``lane`` is inferred from the toolchain directory the cwd lies in, the
+        first one below the repository root
         (``_LANE_BY_DIR``); pass it explicitly for Shake steps (cwd=None).
         ``needs`` names the steps whose output this one reads, the build or
         earlier steps of its lane: it runs only once each of them passed.
@@ -510,10 +513,14 @@ class Runner:
 
     @staticmethod
     def _group_lanes(steps: list[Step]) -> list[list[Step]]:
-        """Bucket steps by lane, preserving first-seen lane order and step order."""
+        """Bucket steps by lane, preserving first-seen lane order and step order.
+
+        A lane that runs after another (``RUNS_AFTER``) shares its bucket.
+        """
         lanes: dict[str, list[Step]] = {}
         for entry in steps:
-            lanes.setdefault(entry.lane, []).append(entry)
+            lane = LaneName(entry.lane)
+            lanes.setdefault(RUNS_AFTER.get(lane, lane), []).append(entry)
         return list(lanes.values())
 
     def _progress(self, event: StepEvent) -> None:
@@ -645,22 +652,24 @@ class Runner:
                 os.environ[SOURCES_ENV] = previous
 
     def _partition(self) -> Partition:
-        """Split the registry into the build, the lanes, and the staleness gate.
+        """Split the registry into the build, the lanes, and the steps after the lanes.
 
         `build` writes the .so and the generated code the lanes read, so it
         runs first and alone; when it fails, only the steps needing it stop.
-        The staleness gate relinks the .so, so it runs alone after the lanes.
+        The steps of ``STEPS_AFTER_THE_LANES`` replace or delete the .so, so
+        each runs alone after the lanes.
         """
-        alone = ("build", BUILD_STALENESS_STEP)
-        build, last = (next((s for s in self._registry if s.name == n), None) for n in alone)
+        named = {GateName(s.name): s for s in self._registry}
+        after = [named[name] for name in STEPS_AFTER_THE_LANES if name in named]
+        alone = (BUILD_STEP, *STEPS_AFTER_THE_LANES)
         lanes = self._group_lanes([s for s in self._registry if s.name not in alone])
-        return Partition(build, lanes, last)
+        return Partition(named.get(BUILD_STEP), lanes, after)
 
     def _refuses_unmet_needs(
-        self, build: Step | None, lanes: list[list[Step]], last: Step | None
+        self, build: Step | None, lanes: list[list[Step]], after: list[Step]
     ) -> bool:
         """Name each need neither the build nor an earlier step of its lane answers, if any."""
-        checked = [*lanes, [last]] if last is not None else lanes
+        checked = [*lanes, *([step] for step in after)]
         unmet = unmet_needs(checked, {GateName(build.name)} if build is not None else ())
         for step, need in unmet:
             self._tee_err(
@@ -675,8 +684,8 @@ class Runner:
         A need the sweep cannot answer, one that is neither the build nor an
         earlier step of its lane, refuses the sweep before any step runs.
         """
-        build, lanes, last = self._partition()
-        if self._refuses_unmet_needs(build, lanes, last):
+        build, lanes, after = self._partition()
+        if self._refuses_unmet_needs(build, lanes, after):
             self.log_fh.close()
             return 2
         total = len(self._registry)
@@ -685,7 +694,7 @@ class Runner:
             self._tee_err(f"  ⊘ {name} skipped ({reason})")
 
         self.steps_dir.mkdir()
-        results = self._run_partition(executor, build, lanes, last)
+        results = self._run_partition(executor, build, lanes, after)
         self._record_progress(results)
         return self._finalize(results, total)
 
@@ -694,9 +703,9 @@ class Runner:
         executor: ExecutorFactory,
         build: Step | None,
         lanes: list[list[Step]],
-        last: Step | None,
+        after: list[Step],
     ) -> list[StepOutcome]:
-        """Run the build, then the lanes, then the staleness gate, each step writing its file."""
+        """Run the build, the lanes, then each step after them, each step writing its file."""
         results: list[StepOutcome] = []
         if build is not None:
             built = run_lanes(
@@ -717,16 +726,16 @@ class Runner:
         )
         for result in lane_results:
             self._emit(result)
-        if last is not None:
-            (staleness,) = run_lanes(
-                [[last]],
+        for step in after:
+            (outcome,) = run_lanes(
+                [[step]],
                 heavy_limit=1,
                 watch=Watch(self.steps_dir, self._progress),
                 executor=None,
                 before=results,
             )
-            self._emit(staleness)
-            lane_results.append(staleness)
+            self._emit(outcome)
+            lane_results.append(outcome)
         results.extend(lane_results)
         return results
 

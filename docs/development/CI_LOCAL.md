@@ -149,9 +149,11 @@ distant modules and the ABI version in the C header, whose observable is what
    put).  A regression back to the sledgehammer would pass property 1 but fail
    here.
 3. **A compiler move rebuilds** — with a stand-in GHC or C compiler first on the
-   search path, reporting another version, a build must relink the `.so`, and
-   the C compiler's move must rebuild the stand-in kernel too; a build on the
-   real compiler follows each move that passes.
+   search path, reporting another version, a build must run the library's rule
+   again.  The C compiler's stand-in marks each object it makes of the shim's C,
+   and the marks must reach the `.so`, the stand-in kernel being rebuilt too; it
+   moves twice at one path, as a package upgrade moves it.  A build on the real
+   compiler follows each compiler's moves.
 4. **A stale sibling build is never copied** — the edits are built beside
    another optimization level's library, which the build must not copy.
 5. **The same sources build the same library** — the run ends on its baseline
@@ -263,7 +265,8 @@ host that has it.
 
 **Reproducible build lane (`--repro`)** — no extra tools (the gate builds
 over what the tree holds, then twice from clean, and requires the three
-libraries' sha256 to be one).
+libraries' sha256 to be one).  Its clean builds delete the `.so`, so the sweep
+runs it alone after every lane.
 
 **Stability bench lane (`--stability`)** — needs Python `psutil` (already
 in the project's `[dev]` extras) for the Python harness; Go and C++

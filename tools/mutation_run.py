@@ -105,12 +105,12 @@ The Go lane in shards, so CI can sweep the package's files across machines
                                package is.
   - ALETHEIA_MUTATION_GO_SHARDS  that directory, read by the merge stage only.
 
-The Rust lane over two jobs, so CI sweeps the crate on two machines, each
-running four shards side by side (``tools/mutation_rust.py``):
+The Rust lane in jobs, so CI sweeps the crate across machines, each running
+four shards side by side (``tools/mutation_rust.py``):
 
   - ALETHEIA_MUTATION_RUST_STAGE unset: the crate is swept whole in this
                                process, one shard per CPU up to four.  A job
-                               number: its four of the jobs' eight shards are
+                               number: its four of the jobs' shards are
                                swept, and the listing kept beside them; a job
                                judges no survivor.  ``merge``: nothing is
                                swept; the jobs' shards are read from the
@@ -812,6 +812,7 @@ KERNEL_PATHS: tuple[str, ...] = (
     "shake/",  # the build graph's rules
     "shake.cabal",
     "aletheia.agda-lib",
+    ".github/workflows/prepare.yml",  # GHC, Agda and the .so every lane takes on GitHub
 )
 _GLOBAL_MUTATION_PATHS: tuple[str, ...] = (
     *KERNEL_PATHS,

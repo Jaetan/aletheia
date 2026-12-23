@@ -58,9 +58,9 @@ In CI the runner is invoked once per binding, in parallel lanes with their own
 budgets, each told to skip the others (`ALETHEIA_MUTATION_SKIP_PYTHON` /
 `_GO` / `_CPP` / `_RUST`), because the four tools cost wildly different amounts
 and one job charges the slowest against a clock the others have already spent.  The
-C++ lane is three legs and a merge: a leg sweeps one slice of the mutation
-tree (`ALETHEIA_MUTATION_CPP_STAGE=1`, `2` or `3`), reports as the binding
-`cpp-1` and so on, and judges no survivor, since it has read only its own
+C++ lane is one leg per slice and a merge: a leg sweeps its slice of the
+mutation tree (`ALETHEIA_MUTATION_CPP_STAGE=1` and so on), reports as the
+binding `cpp-1` and so on, and judges no survivor, since it has read only its own
 slice; the `mutation merge` job downloads every leg's reports and unions the
 slices (`ALETHEIA_MUTATION_CPP_STAGE=merge`, the directory in
 `ALETHEIA_MUTATION_CPP_LEGS`), which is where the C++ survivors meet the
@@ -89,16 +89,16 @@ baseline (`tools/mutation_python.py`).  The merge refuses a leg whose reports ar
 doubled, or whose summary records another commit.  The
 `mutation testing` check the branch ruleset requires reports those lanes and
 the merge: it passes only on the single result meaning every one of them
-finished clean, and refuses every other, a job killed by its own budget
-included.  Each run records its lanes' wall times under `elapsed_s` in
-`summary.json`, and the merge records each leg's in `cpp-legs.json` beside it,
-so a budget is set from a measurement: the lane's slowest recorded wall clock
-plus what its cache misses cost, the arithmetic beside each budget in the
-workflow.  Every lane uploads its report directory as an artifact whatever
-ended it.
+finished clean, and refuses every other, a job stopped at its limit
+included.  Every job of every workflow has one limit, 25 minutes with every
+cache empty (`python/tests/test_job_limits.py`), so a lane that nears it is cut
+in more parts and its limit never rises.  Each run records its lanes' wall
+times under `elapsed_s` in `summary.json`, and the merge records each leg's in
+`cpp-legs.json` beside it, so a cut is made from a measurement.  Every lane
+uploads its report directory as an artifact whatever ended it.
 
 The long-running commands stream their output rather than having it captured:
-a lane killed by its budget would otherwise take its entire log with it, and
+a lane stopped at its limit would otherwise take its entire log with it, and
 while it runs there would be no way to tell progress from a hang.
 
 ## Threshold model
@@ -168,12 +168,12 @@ What fails the lane:
   whatever ends the process after it, and a run with none goes through the
   whole suite either way.  The order also decides what a sweep costs: a
   mutant pays for every test ahead of the one that kills it, so the tests
-  whose cost is the input's, a DBC with one list past a size bound or text at
-  the cap through the kernel, carry the `[costly]` tag and are the last units
-  linked into the binary, and before a leg's runner starts the lane lists the
+  whose cost is the input's, a DBC with one list past a size bound, text at the
+  cap through the kernel or every broken copy of the kernel's replies, carry the
+  `[costly]` tag and are the last units linked into the binary, and before a leg's runner starts the lane lists the
   binary (`--list-tests --order decl --reporter json`) and refuses one with a tagged test
   ahead of an untagged one, or with none (`tools/mutation_cpp_order.py`).
-  Moving those tests last took a local whole sweep's mutant time from 2690 s
+  Moving the size-bound and cap tests last took a local whole sweep's mutant time from 2690 s
   to 517 s and the median `excel.cpp` mutant from 6.15 s to 0.60 s, with
   every kill route and every ledger row where it was.  The counts land in
   `cpp-routes.json` beside `cpp.json`, and the lane holds them to the C++
@@ -332,12 +332,12 @@ swept, or one the listing does not name.  The sweep's builds carry no debug
 information, set for the sweep alone (`CARGO_PROFILE_DEV_DEBUG=0`), since a
 mutant's cost is the incremental build of the crate's tests.  On four CPUs the
 sweep took 609 s whole, 479 s in four shards and 361 s in four shards without
-debug information, to one verdict.  In CI the sweep runs as two jobs on two
-runners (`ALETHEIA_MUTATION_RUST_STAGE`), each four of the jobs' eight shards
-whatever CPUs it was given, so the shards of the two jobs partition one
-listing; each job keeps that listing beside its shards, and the `mutation
-merge` job holds the two listings to each other and to this commit, then
-merges the eight shards as one sweep's.  The tree itself never holds a
+debug information, to one verdict.  In CI the sweep runs as jobs on runners of
+their own (`ALETHEIA_MUTATION_RUST_STAGE`, their number `RUST_JOBS` in
+`tools/mutation_rust.py`), each four of the jobs' shards whatever CPUs it was
+given, so the shards of all the jobs partition one listing; each job keeps that
+listing beside its shards, and the `mutation merge` job holds the listings to
+each other and to this commit, then merges every shard as one sweep's.  The tree itself never holds a
 mutant, so a test run or a commit may go on beside a sweep; the suite loads the
 tree's own `build/libaletheia-ffi.so`, so the kernel is not rebuilt while a
 sweep runs.  A sweep killed outright leaves its copies behind, where `git
@@ -451,8 +451,10 @@ C++ clang plugin `.so`.  The standard build (`cmake -B build`) also requires
 `clang++-23` (the project supports the latest stable Clang only; g++
 unsupported); the mutation lane uses the same `clang++-23` inside its
 dedicated tree, `cpp/build-mutation/`, a sliced leg's under
-`cpp/build-mutation-<n>/`.  CI caches the clang-23 debs, the from-source Mull
-build (keyed on the Mull tag + LLVM version) and, per leg, the compiler cache
+`cpp/build-mutation-<n>/`.  In CI one job of each run restores the from-source
+Mull build (keyed on its build script, its patches and the LLVM version) or
+makes it, and hands it to every C++ lane, so no lane builds it beside a sweep.
+CI also caches the clang-23 debs and, per leg, the compiler cache
 of its tree's objects under a cap the leg's own comment sizes from a
 measurement, `tools/mutation_ccache_evict.sh` evicting before the save every
 entry a build did not use unless a compile failed or nothing compiled; see
@@ -468,7 +470,8 @@ against `main` touches, and each CI lane installs only the toolchain its own
 sweep needs: the lane asks `tools/mutation_scope.py`, which reads that same
 scope, ahead of its install steps rather than after them. A change under the
 Agda kernel, the FFI shim, any module of this harness, the Mull build and its
-patches, the recorded baselines, a gate on a pinned tool's fact that a lane
+patches, the recorded baselines, the workflow the lanes run in or the one that
+prepares their kernel, a gate on a pinned tool's fact that a lane
 runs, or how such gates read the branch is every binding's change, and a push
 to `main`, whose diff is empty, sweeps every binding.
 Set `ALETHEIA_MUTATION_NO_DIFF_SCOPE=1` to sweep everything regardless.
@@ -490,9 +493,11 @@ The local run sweeps the C++ tree whole. Where the branch moves what the C++
 slicing rests on, or has nothing committed yet, it also builds and dry-runs
 each slice and holds their union to the whole tree's census, the comparison
 the `mutation merge` job makes of the legs' reports. Since that comparison
-reads dry runs where the merge reads sweeps, the census step also holds each
-sweep's own report to a dry run of the build it swept, in a local run and in
-CI's first C++ leg alike.
+reads dry runs where the merge reads sweeps, a sweep's own report is also held
+to a dry run of the build it swept: the whole tree's in a local run, and the
+first slice's in CI's first C++ leg.  CI records the whole tree's census in a
+lane of its own, `cpp-census`, which sweeps nothing and installs nothing where
+no pin of that gate moved.
 
 ### Per-binding directly
 
@@ -541,7 +546,7 @@ merge (unset, the runner sweeps the tree whole in one process):
 
 ~~~bash
 ALETHEIA_MUTATION_CPP_STAGE=1       # sweep slice 1; reports as cpp-1, judges nothing
-                                    # likewise slices 2 and 3
+                                    # likewise each other slice
 ALETHEIA_MUTATION_CPP_STAGE=merge \
 ALETHEIA_MUTATION_CPP_LEGS=<dir>    # sweep nothing; merge every slice's reports found under <dir>
 ~~~
@@ -646,7 +651,7 @@ the actual mutation pass; per AGENTS/python.md, "once per PR is sufficient".
 
 The C++ sweep is the slowest of the four, and one CI job charged the clock
 of the whole tree's sweep against a single runner.  The tree is therefore
-swept by three jobs, each building it under a Mull configuration that holds
+swept by one job per slice, each building it under a Mull configuration that holds
 the other slices' files out, so a job carries its own slice's mutants alone.
 The `mutation merge` job unions the slices, and that union is the verdict the
 drift gate reads.
@@ -660,7 +665,7 @@ and report.  A file added to the library is in that set the moment it is
 tracked, and `tools/mutation_cpp_slices.py` computes the partition from it.
 The slices state what they *hold out* rather than what they claim, which
 decides how a mistake surfaces: a file no slice claims is
-mutated by all three, so its mutants arrive once per slice and the merge
+mutated by every slice, so its mutants arrive once per slice and the merge
 refuses the repeated identifiers.  Stating what a slice claims would instead
 drop that file and report the smaller census as a clean sweep.
 

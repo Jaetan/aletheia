@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 
 from tools._common import emit, find_executable, git_toplevel, run_capture
 from tools._progress import reporting
-from tools._resources import cpu_budget
+from tools._resources import cpp_build_jobs
 from tools.pin_scope import PinGate, gate_runs
 
 from aletheia.common_types import ExitStatus, Prose
@@ -49,7 +49,9 @@ def check(repo_root: Path) -> ExitStatus:
         emit(f"check-json-cleanup-abort: {tree} is not configured; the C++ lane configures it")
         return ExitStatus(2)
     cmake = find_executable("cmake")
-    built = run_capture([cmake, "--build", str(tree), "--target", TARGET, "-j", str(cpu_budget())])
+    built = run_capture(
+        [cmake, "--build", str(tree), "--target", TARGET, "-j", str(cpp_build_jobs())]
+    )
     if built.returncode != 0:
         emit(f"check-json-cleanup-abort: {TARGET} does not build:\n{built.stdout}{built.stderr}")
         return ExitStatus(2)

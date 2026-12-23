@@ -34,8 +34,8 @@ from typing import TYPE_CHECKING, NamedTuple, NewType
 import pytest
 
 from tools import mutation_cpp, mutation_cpp_order
+from tools._resources import CPP_BUILD_JOBS_CAP
 from tools.mutation_cpp import (
-    CPP_BUILD_JOBS_CAP,
     CPP_MUTANT_CAP_MS,
     cpp_build_command,
     cpp_lane_command,

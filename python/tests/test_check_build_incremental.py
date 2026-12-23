@@ -407,6 +407,14 @@ def test_the_agda_compile_keeps_the_idle_collector_on() -> None:
     assert '"-I0.3"' in found["rts"]
 
 
+def test_the_kernel_s_modules_compile_side_by_side_and_link_alone() -> None:
+    """From empty the modules compile several at once and link nothing; the next build links."""
+    rules = _LIBRARY_RULES.read_text(encoding="utf-8")
+    passes = re.findall(r"^ +shimBuild (\[.*\])$", rules, re.MULTILINE)
+    side_by_side = '["--semaphore", "-j" ++ show jobs, "--ghc-options=-no-link"]'
+    assert passes == [side_by_side, "[]"]
+
+
 # The kernel's cabal file, whose foreign library's GHC options the byte-for-byte check rests on.
 _CABAL = Path(__file__).resolve().parents[2] / "haskell-shim" / "aletheia.cabal"
 

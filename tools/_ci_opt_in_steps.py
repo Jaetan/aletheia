@@ -13,7 +13,8 @@ from __future__ import annotations
 import shlex
 from typing import TYPE_CHECKING
 
-from tools._common import BUILD_STEP, CPP_COMPILERS
+from tools._common import BUILD_STEP, CPP_COMPILERS, REPRODUCIBLE_BUILD_STEP
+from tools._resources import cpp_build_jobs
 
 if TYPE_CHECKING:
     from tools._run_ci_options import OptInOptions
@@ -69,15 +70,17 @@ def register_opt_in_steps(runner: Runner, opts: OptInOptions) -> None:
     )
 
     # Opt-in: reproducible-build gate ────────────────────────────
+    # Its clean builds delete the library the lanes read, so run() runs it
+    # alone after every lane.
     if opts.lanes.repro:
         runner.step(
-            "check-reproducible-build",
+            REPRODUCIBLE_BUILD_STEP,
             [runner.python, "-m", "tools.check_reproducible_build"],
             cwd=runner.repo_root,
         )
     else:
         runner.announce_skip(
-            "check-reproducible-build",
+            REPRODUCIBLE_BUILD_STEP,
             "set ALETHEIA_REPRO_CHECK=1 or pass --repro to enable",
         )
 
@@ -162,6 +165,6 @@ def sanitizer_ctest_cmd(sanitizer: str, cpp_lib: str, *, env: str = "") -> str:
         f"cmake -B {tree} -DALETHEIA_SANITIZER={sanitizer} {CPP_COMPILERS} > /dev/null"
         f" && {{ grep -qx 'ALETHEIA_SANITIZER:STRING={sanitizer}' {tree}/CMakeCache.txt"
         f" || {{ echo '{tree} is configured without the {sanitizer} sanitizer'; exit 1; }}; }}"
-        f" && cmake --build {tree}"
+        f" && cmake --build {tree} --parallel {cpp_build_jobs()}"
         f" && ALETHEIA_LIB={cpp_lib} {prefix}ctest --test-dir {tree}"
     )

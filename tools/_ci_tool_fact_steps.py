@@ -26,7 +26,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from tools._common import BUILD_STEP, CPP_CONFIGURE_STEP, CPP_LINT_LANE, GateName
+from tools._common import BUILD_STEP, CPP_CONFIGURE_STEP, GateName
+from tools._cpp_trees import LINT_LANE
 
 if TYPE_CHECKING:
     from tools.run_ci import Runner
@@ -75,7 +76,7 @@ def register_tool_fact_steps(runner: Runner) -> None:
         "check-clang-tidy-facts",
         [runner.python, "-m", "tools.check_clang_tidy_facts"],
         cwd=runner.repo_root,
-        lane=CPP_LINT_LANE,
+        lane=LINT_LANE,
     )
     # In the C++ lane, needing the configure of the test tree, which the gate
     # builds the program in as one of its targets.

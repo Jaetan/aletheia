@@ -30,11 +30,11 @@ if TYPE_CHECKING:
 
     from tools.mutation_cpp_slices import FileRuns
 
-# Four files, three of them weighed, cut into three slices: the two heaviest
-# alone, the lightest beside the one the record does not name.
+# Four files, three of them weighed, cut into two slices: the heaviest alone,
+# the other two beside the one the record does not name.
 _A, _B, _C, _D = (RelPath(f"cpp/src/{name}.cpp") for name in ("a", "b", "c", "d"))
 _DOMAIN = [_A, _B, _C, _D]
-_RECORDED: FileRuns = {_A: SuiteRuns(4.0), _B: SuiteRuns(4.0), _C: SuiteRuns(3.0)}
+_RECORDED: FileRuns = {_A: SuiteRuns(5.0), _B: SuiteRuns(3.0), _C: SuiteRuns(1.0)}
 
 
 def _cut_on(monkeypatch: pytest.MonkeyPatch, recorded: FileRuns) -> None:
@@ -51,8 +51,8 @@ def test_a_sweep_that_is_its_own_record_reads_no_drift(monkeypatch: pytest.Monke
     """Cut on the record and cut on its own figures are one cut, and the line says 0.0 over."""
     _cut_on(monkeypatch, _RECORDED)
     assert weight_drift(_RECORDED) == (
-        "weights: the heaviest slice costs 4.0 of 11.0 suite runs under the recorded cut,"
-        + " 4.0 under a cut on this run's own figures, 0.0% over\n"
+        "weights: the heaviest slice costs 5.0 of 9.0 suite runs under the recorded cut,"
+        + " 5.0 under a cut on this run's own figures, 0.0% over\n"
     )
 
 
@@ -63,10 +63,10 @@ def test_a_file_that_grew_alone_in_its_slice_is_no_drift(monkeypatch: pytest.Mon
     carries the file alone too, and no cut goes below it.
     """
     _cut_on(monkeypatch, _RECORDED)
-    grown = {**_RECORDED, _C: SuiteRuns(6.0)}
+    grown = {**_RECORDED, _A: SuiteRuns(8.0)}
     assert weight_drift(grown) == (
-        "weights: the heaviest slice costs 6.0 of 14.0 suite runs under the recorded cut,"
-        + " 6.0 under a cut on this run's own figures, 0.0% over\n"
+        "weights: the heaviest slice costs 8.0 of 12.0 suite runs under the recorded cut,"
+        + " 8.0 under a cut on this run's own figures, 0.0% over\n"
     )
 
 
@@ -79,25 +79,20 @@ def test_no_weights_recorded_is_said(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_file_the_record_does_not_count_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
     """A file weighing nothing lands beside the lightest; its runs count there and it is named.
 
-    The record puts d beside c for 8.0; its own figures would give d a slice
-    of its own and put b beside c for 7.0.
+    The record puts d beside b and c for 8.0; its own figures would put d
+    beside b alone for 7.0.
     """
     _cut_on(monkeypatch, _RECORDED)
-    added = {**_RECORDED, _D: SuiteRuns(5.0)}
+    added = {**_RECORDED, _D: SuiteRuns(4.0)}
     assert weight_drift(added) == (
-        "weights: the heaviest slice costs 8.0 of 16.0 suite runs under the recorded cut,"
+        "weights: the heaviest slice costs 8.0 of 13.0 suite runs under the recorded cut,"
         + " 7.0 under a cut on this run's own figures, 14.3% over\n"
         + "weights: 1 file(s) cost runs the record does not count: cpp/src/d.cpp\n"
     )
 
 
-# A record that weighs c and d heavy, so its cut puts a and b in one slice.
-_C_AND_D_HEAVY: FileRuns = {
-    _C: SuiteRuns(9.0),
-    _D: SuiteRuns(9.0),
-    _A: SuiteRuns(1.0),
-    _B: SuiteRuns(1.0),
-}
+# A record that weighs c heavy, so its cut puts a and b in one slice.
+_C_HEAVY: FileRuns = {_C: SuiteRuns(9.0), _A: SuiteRuns(1.0), _B: SuiteRuns(1.0)}
 
 
 def test_the_partition_is_cut_on_the_record_and_read_against_the_sweep(
@@ -105,11 +100,11 @@ def test_the_partition_is_cut_on_the_record_and_read_against_the_sweep(
 ) -> None:
     """The line is the recorded cut costed with the measured runs, against the sweep's own cut.
 
-    The figures that cut even on their own are lopsided under a record that
-    puts a and b in one slice: twice the heaviest slice their own cut gives.
+    The figures that keep a alone on their own are lopsided under a record that
+    puts a and b in one slice.
     """
-    _cut_on(monkeypatch, _C_AND_D_HEAVY)
+    _cut_on(monkeypatch, _C_HEAVY)
     assert weight_drift(_RECORDED) == (
-        "weights: the heaviest slice costs 8.0 of 11.0 suite runs under the recorded cut,"
-        + " 4.0 under a cut on this run's own figures, 100.0% over\n"
+        "weights: the heaviest slice costs 8.0 of 9.0 suite runs under the recorded cut,"
+        + " 5.0 under a cut on this run's own figures, 60.0% over\n"
     )

@@ -29,13 +29,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, NamedTuple, NewType, NotRequired, TypedDict, cast
 
-from tools._common import CPP_LINT_TREE, WorkerCount, emit, git_toplevel
+from tools._common import WorkerCount, emit, git_toplevel
+from tools._cpp_trees import compile_database
 from tools._progress import ItemCount, counted
 
 from aletheia.common_types import Prose
 
 if TYPE_CHECKING:
     from tools._common import ExecutorFactory
+    from tools._cpp_trees import CppTree
 
 # A translation unit as the compile database names it: the absolute path CMake
 # writes, the spelling in which clang-query reports each match's file and the
@@ -72,18 +74,11 @@ def unit_arguments(entry: DatabaseEntry) -> list[CompileArg]:
     ]
 
 
-# The compile database the lint gate reads, and the directory clang-query
-# resolves it from.
+# The directory clang-query resolves a tree's compile database from.
 CPP_ROOT = Path("cpp")
-BUILD_DIR = CPP_LINT_TREE
-COMPILE_DB = CPP_ROOT / BUILD_DIR / "compile_commands.json"
 
 # The lint gate names the same version, and clang-query comes with it.
 CLANG_QUERY = "clang-query-23"
-
-# Third-party sources the configure fetches into the lint tree; the standards
-# cover cpp/ itself.
-VENDORED = f"/{BUILD_DIR}/_deps/"
 
 # A diagnostic clang-query prints for a unit it could not parse; its exit code
 # does not carry it.
@@ -109,28 +104,33 @@ def printed_file(printed: PrintedPath) -> Path:
     return Path(os.path.normpath(printed))
 
 
-def translation_units(repo: Path) -> list[UnitPath] | Prose:
-    """Return the binding's own translation units, or why they cannot be read."""
-    database = repo / COMPILE_DB
-    if not database.is_file():
+def translation_units(repo: Path, tree: CppTree) -> list[UnitPath] | Prose:
+    """Return the binding's own translation units ``tree`` compiles, or why they cannot be read.
+
+    The sources the configure fetched into the tree are third parties'; the
+    standards cover ``cpp/`` itself.
+    """
+    database = compile_database(tree)
+    if not (repo / database).is_file():
         return Prose(
-            f"{COMPILE_DB} is missing, so the gate cannot run.  Configure the"
-            + f" binding first: cd {CPP_ROOT} && cmake -B {BUILD_DIR}"
+            f"{database} is missing, so the gate cannot run.  Configure the"
+            + f" binding first: cd {CPP_ROOT} && cmake -B {tree}"
             + " -DCMAKE_C_COMPILER=clang-23 -DCMAKE_CXX_COMPILER=clang++-23"
         )
-    entries = cast("list[DatabaseEntry]", json.loads(database.read_text(encoding="utf-8")))
-    return sorted({entry["file"] for entry in entries if VENDORED not in entry["file"]})
+    entries = cast("list[DatabaseEntry]", json.loads((repo / database).read_text(encoding="utf-8")))
+    fetched = f"/{tree}/_deps/"
+    return sorted({entry["file"] for entry in entries if fetched not in entry["file"]})
 
 
-def query_unit(repo: Path, script: Path, unit: UnitPath) -> QueryOutput:
-    """Run the script over one unit and return what it printed.
+def query_unit(repo: Path, tree: CppTree, script: Path, unit: UnitPath) -> QueryOutput:
+    """Run the script over one unit, compiled as ``tree`` compiles it, and return what it printed.
 
     Raises ``QueryFailedError`` naming the unit when clang-query could not be
     run, failed, or could not parse the unit.
     """
     try:
         finished = subprocess.run(
-            [CLANG_QUERY, "-p", BUILD_DIR, "-f", str(script), unit],
+            [CLANG_QUERY, "-p", tree, "-f", str(script), unit],
             cwd=repo / CPP_ROOT,
             capture_output=True,
             text=True,
@@ -152,6 +152,7 @@ def query_unit(repo: Path, script: Path, unit: UnitPath) -> QueryOutput:
 
 def query_units(
     repo: Path,
+    tree: CppTree,
     units: list[UnitPath],
     query: Query,
     *,
@@ -169,31 +170,33 @@ def query_units(
         try:
             # The thread pool's own default count, spelled out for the factory.
             with executor(WorkerCount(min(32, (os.process_cpu_count() or 1) + 4))) as pool:
-                queried = pool.map(partial(query_unit, repo, script), units)
+                queried = pool.map(partial(query_unit, repo, tree, script), units)
                 return list(counted(queried, ItemCount(len(units)), Prose("units queried")))
         except QueryFailedError as failure:
             return Prose(str(failure))
 
 
 class Queried(NamedTuple):
-    """The tree queried whole: its root, its units, and what clang-query printed for each."""
+    """The binding queried whole: the repository, its units, what clang-query printed for each."""
 
     repo: Path
     units: list[UnitPath]
     outputs: list[QueryOutput]
 
 
-def query_tree(query: Query, *, executor: ExecutorFactory = ThreadPoolExecutor) -> Queried | None:
-    """Query every unit of the binding from the repository root, or print why not and give None.
+def query_tree(
+    tree: CppTree, query: Query, *, executor: ExecutorFactory = ThreadPoolExecutor
+) -> Queried | None:
+    """Query every unit of the binding ``tree`` compiles, or print why not and give None.
 
     ``executor`` is handed to ``query_units``.
     """
     repo = git_toplevel()
-    units = translation_units(repo)
+    units = translation_units(repo, tree)
     if isinstance(units, str):
         emit(units)
         return None
-    outputs = query_units(repo, units, query, executor=executor)
+    outputs = query_units(repo, tree, units, query, executor=executor)
     if isinstance(outputs, str):
         emit(outputs)
         return None

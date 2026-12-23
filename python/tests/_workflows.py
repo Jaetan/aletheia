@@ -9,10 +9,13 @@ cannot search.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import NamedTuple, NewType, TypedDict, cast
 
 import yaml
+
+from tools._common import EnvName, EnvValue
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
@@ -35,6 +38,12 @@ DependencyPaths = NewType("DependencyPaths", str)
 # A job's id in its workflow, and its label `<workflow file>:<job id>`.
 JobId = NewType("JobId", str)
 JobName = NewType("JobName", str)
+# The name a job reports its check under, and its limit in minutes as text.
+ContextName = NewType("ContextName", str)
+MinutesText = NewType("MinutesText", str)
+# An artifact's name, and an input that is a flag or one word of a few.
+ArtifactName = NewType("ArtifactName", str)
+FlagText = NewType("FlagText", str)
 # A step's position in its job, a file's path from the repository root, and a
 # glob pattern as ``hashFiles`` takes one.
 StepIndex = NewType("StepIndex", int)
@@ -50,6 +59,10 @@ With = TypedDict(
         "restore-keys": CacheKey,
         "cache": ToolCache,
         "cache-dependency-path": DependencyPaths,
+        "lookup-only": FlagText,
+        "name": ArtifactName,
+        "overwrite": FlagText,
+        "if-no-files-found": FlagText,
     },
     total=False,
 )
@@ -62,15 +75,35 @@ Step = TypedDict(
         "with": With,
         "id": StepId,
         "name": StepName,
+        "env": dict[EnvName, EnvValue],
+    },
+    total=False,
+)
+# A job runs steps on a runner, or calls another workflow by its `uses`.
+Job = TypedDict(
+    "Job",
+    {
+        "name": ContextName,
+        "uses": ActionRef,
+        "needs": JobId | list[JobId],
+        "if": IfExpression,
+        "timeout-minutes": MinutesText,
+        "steps": list[Step],
     },
     total=False,
 )
 
-
-class Job(TypedDict, total=False):
-    """A job, of which the tests read the steps."""
-
-    steps: list[Step]
+# The contexts the `main` ruleset requires (Settings, Rules, Rulesets; see
+# docs/development/BRANCH_PR_HYGIENE.md).  GitHub keeps the ruleset outside the
+# tree, so the names are stated here.
+REQUIRED_CONTEXTS = frozenset(
+    {
+        ContextName("tools/run_ci.py (all gates)"),
+        ContextName("mutation testing"),
+        ContextName("load scaling"),
+        ContextName("PR title"),
+    }
+)
 
 
 class _Workflow(TypedDict, total=False):
@@ -107,6 +140,41 @@ def jobs_of(path: Path) -> dict[JobId, Job]:
     finally:
         loader.dispose()
     return workflow.get("jobs", {})
+
+
+class WorkflowJob(NamedTuple):
+    """A job, named ``<workflow file>:<job id>``, whole."""
+
+    label: JobName
+    path: Path
+    job_id: JobId
+    job: Job
+
+
+def whole_jobs() -> list[WorkflowJob]:
+    """Every job of every workflow, those calling another workflow included."""
+    return [
+        WorkflowJob(JobName(f"{path.name}:{name}"), path, name, job)
+        for path in workflow_files()
+        for name, job in jobs_of(path).items()
+    ]
+
+
+def needed_by(job: Job) -> list[JobId]:
+    """Return the jobs a job needs, which a workflow spells as one name or as a list."""
+    needs = job.get("needs", [])
+    return needs if isinstance(needs, list) else [needs]
+
+
+def reported_names(job_id: JobId, job: Job) -> set[ContextName]:
+    """Return every context a job can report: its ``name``, or its id.
+
+    A name written as an expression reports whichever of its quoted literals the
+    expression picks, so each of them counts as a name the job can report.
+    """
+    name = job.get("name", ContextName(job_id))
+    picked = re.findall(r"'([^']*)'", name) if "${{" in name else []
+    return {name, *(ContextName(literal) for literal in picked)}
 
 
 def every_job() -> list[JobSteps]:

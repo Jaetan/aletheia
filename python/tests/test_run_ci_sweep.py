@@ -23,6 +23,7 @@ import io
 import json
 import os
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
@@ -35,12 +36,13 @@ from _ci_runner import (
     measured_in_process,
     tree_of,
 )
-from _executors import DrivenExecutor
+from _executors import DrivenExecutor, Order
 from _processes import CommandWord
 from _step_runs import Answer, StepCall, ends, install, passes
 
 from tools import run_ci
 from tools._common import EnvName, EnvValue, GateName
+from tools._cpp_trees import LINT_LANE, LOCALS_LANE
 from tools._determinism_guard import Clock, Seconds
 from tools._records import records_dir
 from tools._run_ci_options import LaneName, OptInOptions
@@ -274,6 +276,30 @@ def test_the_staleness_gate_runs_alone_after_the_lanes_and_hides_none_of_them(
     assert "Failed:   build staleness\n" in run.stderr
 
 
+def test_the_gates_that_replace_the_library_run_one_by_one_after_the_lanes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One gate relinks the library and the other deletes it, so neither runs beside a lane.
+
+    Whatever order the sweep registers them in, the staleness gate is first.
+    """
+    plain, stale, clean = CommandWord("plain"), CommandWord("stale"), CommandWord("clean")
+    uses = CommandWord("uses")
+    measured_in_process(monkeypatch)
+    runs = install(
+        monkeypatch, {plain: passes, clean: ends(ExitStatus(1)), stale: passes, uses: passes}
+    )
+    runner = ci_runner(tmp_path)
+    runner.step("build", plain, lane="agda")
+    runner.step("check-reproducible-build", clean)
+    runner.step("build staleness", stale, lane="agda", needs=(GateName("build"),))
+    runner.step("uses", uses, lane="x", needs=(GateName("build"),))
+    run = _run(runner)
+    assert run.code == 1
+    assert runs.commands == [plain, uses, stale, clean]
+    assert "Failed:   check-reproducible-build\n" in run.stderr
+
+
 def test_the_lanes_are_logged_before_the_staleness_gate_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -390,6 +416,26 @@ def test_parallel_mode_runs_its_lanes_on_the_executor_handed_in(
     runner.step("b", EXIT_0, lane="y")
     assert runner.run(executor=build) == 0
     assert len(built) == 1
+
+
+def test_the_const_locals_gate_starts_when_the_lint_lane_has_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The two lanes that hold a clang process per CPU take turns, and a failure stops neither.
+
+    The executor runs the lane submitted last first, so a lane of its own would
+    run the const-locals gate before clang-tidy.
+    """
+    tidy, const_locals, other = CommandWord("tidy"), CommandWord("locals"), CommandWord("other")
+    measured_in_process(monkeypatch)
+    answers = {tidy: ends(ExitStatus(1)), const_locals: passes, other: passes}
+    runs = install(monkeypatch, answers)
+    runner = ci_runner(tmp_path, parallel=True)
+    runner.step("clang-tidy", tidy, lane=LINT_LANE)
+    runner.step("check-cpp-const-locals", const_locals, lane=LOCALS_LANE)
+    runner.step("beside", other, lane="x")
+    assert runner.run(executor=partial(DrivenExecutor, order=Order.LAST_SUBMITTED)) == 1
+    assert runs.commands == [other, tidy, const_locals]
 
 
 def _prints_the_exported_sources(_call: StepCall) -> Answer:

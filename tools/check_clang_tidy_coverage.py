@@ -56,7 +56,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, NewType, cast
 
 from tools._clang_query import CompileArg, UnitPath, unit_arguments
-from tools._common import CPP_LINT_TREE, RelPath, WorkerCount, emit, git_toplevel
+from tools._common import RelPath, WorkerCount, emit, git_toplevel
+from tools._cpp_trees import LINT_TREE, compile_database
 from tools._progress import reporting
 
 from aletheia.common_types import ExitStatus, Prose
@@ -364,11 +365,11 @@ def main(
     """
     argparse.ArgumentParser(description=__doc__).parse_args()  # no options; --help only
     repo = (repo if repo is not None else git_toplevel()).resolve()
-    db_path = repo / "cpp" / CPP_LINT_TREE / "compile_commands.json"
+    db_path = repo / compile_database(LINT_TREE)
     if not db_path.is_file():
         emit(
             f"check-clang-tidy-coverage: {db_path} not found; "
-            + f"run 'cmake -S cpp -B cpp/{CPP_LINT_TREE}' first"
+            + f"run 'cmake -S cpp -B cpp/{LINT_TREE}' first"
         )
         return ExitStatus(2)
 

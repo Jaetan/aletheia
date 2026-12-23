@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2025 Nicolas Pelletier
 # SPDX-License-Identifier: BSD-2-Clause
-"""Tests for ``tools._resources`` — CI-aware, WSL2-safe CPU / memory budgets.
+"""Tests for ``tools._resources``: the CI-aware, WSL2-safe CPU budget.
 
-The budgets shield three failure modes: local host unresponsiveness (reserve
-core headroom), CI overcommitting (use the runner's real count), and the OOM
-crash-restart (cap memory locally).  Inputs are monkeypatched so the behaviour
-is asserted deterministically regardless of the host actually running the suite.
+The budget shields two failure modes: local host unresponsiveness (reserve
+core headroom) and CI overcommitting (use the runner's real count).  Inputs are
+monkeypatched so the behaviour is asserted deterministically regardless of the
+host actually running the suite.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import os
 from typing import TYPE_CHECKING
 
 from tools import _resources
-from tools._resources import cpu_budget, detect_cpus, is_ci, mem_budget_mb
+from tools._resources import cpu_budget, detect_cpus, is_ci
 
 if TYPE_CHECKING:
     import pytest
@@ -78,23 +78,3 @@ def test_cpu_budget_floored_at_one_locally(monkeypatch: pytest.MonkeyPatch) -> N
     _clear_ci(monkeypatch)
     monkeypatch.setattr(_resources, "detect_cpus", lambda: 1)
     assert cpu_budget() == 1
-
-
-def test_mem_budget_uses_available_on_ci(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Under CI the memory budget is the runner's available memory, uncapped."""
-    monkeypatch.setenv("CI", "true")
-    monkeypatch.setattr(_resources, "_mem_available_mb", lambda: 12345)
-    assert mem_budget_mb() == 12345
-
-
-def test_mem_budget_capped_locally(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Locally a huge available figure is capped to the WSL2-safe ceiling."""
-    _clear_ci(monkeypatch)
-    monkeypatch.setattr(_resources, "_mem_available_mb", lambda: 10**9)
-    assert mem_budget_mb() < 10**9
-
-
-def test_mem_budget_fallback_when_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An unreadable ``/proc/meminfo`` yields a positive conservative fallback."""
-    monkeypatch.setattr(_resources, "_mem_available_mb", lambda: None)
-    assert mem_budget_mb() >= 1

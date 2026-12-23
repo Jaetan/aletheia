@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: BSD-2-Clause
 """The slices census gate records the whole tree's census and holds the slices' union to it.
 
-``tools/check_cpp_slices_census.py`` has three faces: ``--census`` builds the
+``tools/check_cpp_slices_census.py`` has four faces: ``--census`` builds the
 whole tree, dry-runs it and records the report, ``--compare`` unions the
 slices' reports found under a directory and holds the union to that record,
-and ``--slices`` builds and dry-runs each slice and compares them so.  The
+``--slices`` builds and dry-runs each slice and compares them so, and
+``--sweeps`` holds a slice's sweep to a dry run of the tree it swept.  The
 build, the dry run and the search for the toolchain are replaced here by
 answers the test writes, and the reports are planted, so each refusal and the
 pass are read without a compiler.
@@ -29,6 +30,7 @@ from tools.check_cpp_slices_census import (
     compare,
     dry_run_slices,
     find_reports,
+    sweeps,
 )
 from tools.mutation_cpp_elements import MullPath
 from tools.mutation_cpp_legs import CPP_WHOLE_CENSUS, CppLeg
@@ -46,19 +48,18 @@ if TYPE_CHECKING:
 # What one planted Elements report says: each file's mutants, by identifier.
 type PlantedFiles = Mapping[MullPath, Sequence[MutantId]]
 
-_SLICE_REPORTS = [ReportName(f"{CppLeg(number).report_name}.json") for number in (1, 2, 3)]
+_SLICE_REPORTS = [ReportName(f"{CppLeg(number).report_name}.json") for number in (1, 2)]
 _WHOLE_REPORT = ReportName(CPP_WHOLE_CENSUS)
 
-# The files of a tree of three slices, one per slice.
+# The files of a tree of two slices.
 _A = MullPath("/t/cpp/src/a.cpp")
 _B = MullPath("/t/cpp/src/b.cpp")
 _C = MullPath("/t/cpp/src/c.cpp")
 
-# Three slices that partition the three files, and the whole tree's census of them.
+# Two slices that partition the three files, and the whole tree's census of them.
 _SLICES: list[PlantedFiles] = [
     {_A: [MutantId("m:a:1"), MutantId("m:a:2")]},
-    {_B: [MutantId("m:b:1")]},
-    {_C: [MutantId("m:c:1")]},
+    {_B: [MutantId("m:b:1")], _C: [MutantId("m:c:1")]},
 ]
 _WHOLE: PlantedFiles = {
     _A: [MutantId("m:a:1"), MutantId("m:a:2")],
@@ -128,7 +129,6 @@ def test_every_report_is_found_once_wherever_it_lies(tmp_path: Path) -> None:
     assert dict(found) == {
         _SLICE_REPORTS[0]: legs_dir / "cpp-mull-1" / "cpp-mull-1.json",
         _SLICE_REPORTS[1]: legs_dir / "cpp-mull-2" / "cpp-mull-2.json",
-        _SLICE_REPORTS[2]: legs_dir / "cpp-mull-3" / "cpp-mull-3.json",
         _WHOLE_REPORT: legs_dir / "cpp-mull-1" / CPP_WHOLE_CENSUS,
     }
 
@@ -145,10 +145,10 @@ def test_a_missing_slice_report_is_named_with_the_stage_that_writes_it(tmp_path:
 def test_a_census_present_twice_is_named_with_the_face_that_writes_it(tmp_path: Path) -> None:
     """Two copies of the census is no census: the refusal names the face that writes it."""
     legs_dir = _plant(tmp_path, _SLICES, _WHOLE)
-    _ = (legs_dir / "cpp-mull-3" / _WHOLE_REPORT).write_text(_elements(_WHOLE), encoding="utf-8")
+    _ = (legs_dir / "cpp-mull-2" / _WHOLE_REPORT).write_text(_elements(_WHOLE), encoding="utf-8")
     assert find_reports(legs_dir) == Prose(
         f"2 copies of {CPP_WHOLE_CENSUS} under {legs_dir}, wanted one: "
-        + "run --census in the first leg"
+        + "run --census in the census lane"
     )
 
 
@@ -158,8 +158,7 @@ def test_slices_that_union_to_the_census_pass_naming_their_sizes(
     """Slices unioning to exactly the census pass, each slice's count and the whole's printed."""
     assert compare(_plant(tmp_path, _SLICES, _WHOLE)) == ExitStatus(0)
     assert (
-        capsys.readouterr().out
-        == f"{GATE}: slices of 2, 1, 1 union to the whole tree's 4 mutants\n"
+        capsys.readouterr().out == f"{GATE}: slices of 2, 2 union to the whole tree's 4 mutants\n"
     )
 
 
@@ -169,8 +168,7 @@ def test_a_slice_carrying_a_mutant_the_census_lacks_fails(
     """A mutant a slice carries that the whole tree does not is a renamed mutant, refused."""
     slices: list[PlantedFiles] = [
         _SLICES[0],
-        {_B: [MutantId("m:b:1"), MutantId("m:b:9")]},
-        _SLICES[2],
+        {_B: [MutantId("m:b:1"), MutantId("m:b:9")], _C: [MutantId("m:c:1")]},
     ]
     assert compare(_plant(tmp_path, slices, _WHOLE)) == ExitStatus(1)
     assert capsys.readouterr().out == (
@@ -196,13 +194,12 @@ def test_a_mutant_two_slices_carry_is_the_union_s_refusal(
 ) -> None:
     """A file no slice held out arrives from every slice, and the union refuses it first."""
     slices: list[PlantedFiles] = [
-        _SLICES[0],
-        {_B: [MutantId("m:b:1")], _C: [MutantId("m:c:1")]},
-        _SLICES[2],
+        {**_SLICES[0], _C: [MutantId("m:c:1")]},
+        _SLICES[1],
     ]
     assert compare(_plant(tmp_path, slices, _WHOLE)) == ExitStatus(1)
     assert capsys.readouterr().out.startswith(
-        f"{GATE}: slices 2 and 3 both carry m:c:1 in /t/cpp/src/c.cpp: "
+        f"{GATE}: slices 1 and 2 both carry m:c:1 in /t/cpp/src/c.cpp: "
     )
 
 
@@ -211,11 +208,11 @@ def test_a_missing_report_is_no_answer(
 ) -> None:
     """With a slice's report missing the comparison reaches no claim."""
     legs_dir = _plant(tmp_path, _SLICES, _WHOLE)
-    (legs_dir / "cpp-mull-3" / "cpp-mull-3.json").unlink()
+    (legs_dir / "cpp-mull-2" / "cpp-mull-2.json").unlink()
     assert compare(legs_dir) == ExitStatus(2)
     assert capsys.readouterr().out == (
-        f"{GATE}: 0 copies of cpp-mull-3.json under {legs_dir}, wanted one: "
-        + "run the lane at stage 3\n"
+        f"{GATE}: 0 copies of cpp-mull-2.json under {legs_dir}, wanted one: "
+        + "run the lane at stage 2\n"
     )
 
 
@@ -408,15 +405,65 @@ def test_a_whole_sweep_reporting_other_mutants_than_the_census_fails(
 def test_a_slice_s_sweep_is_held_to_a_dry_run_of_its_tree_unbuilt(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[Prose]
 ) -> None:
-    """A CI leg's slice report is held to a dry run of the slice's tree, which is not rebuilt."""
+    """A CI leg's slice report is held to a dry run of the slice's tree, which is not rebuilt.
+
+    The dry run writes apart from the reports, and the directory it wrote goes.
+    """
     lane = _lane(monkeypatch, tmp_path)
     _sweep_beside(tmp_path, CppLeg(1), _SLICES[0])
+    assert sweeps() == ExitStatus(0)
+    assert not lane.built
+    assert [leg for leg, _report_dir in lane.dry_runs] == [CppLeg(1)]
+    report_dir = lane.dry_runs[0][1]
+    assert report_dir != tmp_path / "benchmarks" / "mutation" / "abc1234"
+    assert not report_dir.exists()
+    assert capsys.readouterr().out == (
+        f"{GATE}: the cpp-1 leg's sweep reports the 2 mutants its dry run lists\n"
+    )
+
+
+def test_every_slice_s_sweep_there_is_held_whatever_one_before_it_answered(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[Prose]
+) -> None:
+    """A slice whose sweep differs does not hide the next one, and the refusal stands."""
+    lane = _lane(monkeypatch, tmp_path)
+    _sweep_beside(tmp_path, CppLeg(1), {_A: [MutantId("m:a:1")]})
+    _sweep_beside(tmp_path, CppLeg(2), _SLICES[1])
+    assert sweeps() == ExitStatus(1)
+    assert [leg for leg, _report_dir in lane.dry_runs] == [CppLeg(1), CppLeg(2)]
+    assert capsys.readouterr().out == (
+        f"{GATE}: a dry run of the cpp-1 leg's build lists 2 mutants and its sweep reports 1\n"
+        + "a dry run lists m:a:2 and the sweep does not\n"
+        + f"{GATE}: the cpp-2 leg's sweep reports the 2 mutants its dry run lists\n"
+    )
+
+
+def test_with_no_slice_s_sweep_there_is_no_answer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[Prose]
+) -> None:
+    """A whole tree's sweep is the census face's to hold, so beside it alone this one has none."""
+    lane = _lane(monkeypatch, tmp_path)
+    _sweep_beside(tmp_path, CppLeg(), _WHOLE)
+    assert sweeps() == ExitStatus(2)
+    assert not lane.dry_runs
+    artifact_dir = tmp_path / "benchmarks" / "mutation" / "abc1234"
+    assert capsys.readouterr().out == (
+        f"{GATE}: no slice's sweep report in {artifact_dir}: run the lane at a slice's stage\n"
+    )
+
+
+def test_the_census_leaves_a_slice_s_sweep_to_its_own_face(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[Prose]
+) -> None:
+    """The census lane sweeps no slice, so its face dry-runs the whole tree and nothing else."""
+    lane = _lane(monkeypatch, tmp_path)
+    _sweep_beside(tmp_path, CppLeg(1), {_A: [MutantId("m:a:1")]})
     assert census() == ExitStatus(0)
-    assert [paths.build_dir.name for _cmake, paths in lane.built] == ["build-mutation"]
-    assert [leg for leg, _report_dir in lane.dry_runs] == [CppLeg(), CppLeg(1)]
-    assert capsys.readouterr().out.splitlines()[1:] == [
-        f"{GATE}: the cpp-1 leg's sweep reports the 2 mutants its dry run lists",
-    ]
+    assert [leg for leg, _report_dir in lane.dry_runs] == [CppLeg()]
+    recorded = tmp_path / "benchmarks" / "mutation" / "abc1234" / CPP_WHOLE_CENSUS
+    assert capsys.readouterr().out == (
+        f"{GATE}: the whole tree carries 4 mutants, recorded in {recorded}\n"
+    )
 
 
 def test_a_slice_s_sweep_missing_a_mutant_its_dry_run_lists_fails(
@@ -425,30 +472,23 @@ def test_a_slice_s_sweep_missing_a_mutant_its_dry_run_lists_fails(
     """A slice's sweep that dropped a mutant its build carries is refused, naming it."""
     _ = _lane(monkeypatch, tmp_path)
     _sweep_beside(tmp_path, CppLeg(1), {_A: [MutantId("m:a:1")]})
-    assert census() == ExitStatus(1)
-    assert capsys.readouterr().out.splitlines()[1:] == [
-        f"{GATE}: a dry run of the cpp-1 leg's build lists 2 mutants and its sweep reports 1",
-        "a dry run lists m:a:2 and the sweep does not",
-    ]
+    assert sweeps() == ExitStatus(1)
+    assert capsys.readouterr().out == (
+        f"{GATE}: a dry run of the cpp-1 leg's build lists 2 mutants and its sweep reports 1\n"
+        + "a dry run lists m:a:2 and the sweep does not\n"
+    )
 
 
 def test_a_slice_s_dry_run_writing_no_report_is_no_answer(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[Prose]
 ) -> None:
     """With no dry run of the slice's tree to hold its sweep to, the face reaches no claim."""
-    lane = _lane(monkeypatch, tmp_path)
+    _ = _lane(monkeypatch, tmp_path, _Answers(writes_report=False))
     _sweep_beside(tmp_path, CppLeg(2), _SLICES[1])
-
-    def whole_only(leg: CppLeg, report_dir: Path) -> Path | Prose:
-        if leg.slice_no is None:
-            return lane.dry_run(leg, report_dir)
-        return Prose(f"the dry run of the {leg} leg wrote no {leg.report_name}.json")
-
-    monkeypatch.setattr(check_cpp_slices_census, "dry_run_report", whole_only)
-    assert census() == ExitStatus(2)
-    assert capsys.readouterr().out.splitlines()[1:] == [
-        f"{GATE}: the dry run of the cpp-2 leg wrote no cpp-mull-2.json",
-    ]
+    assert sweeps() == ExitStatus(2)
+    assert capsys.readouterr().out == (
+        f"{GATE}: the dry run of the cpp-2 leg wrote no cpp-mull-2.json\n"
+    )
 
 
 def test_a_missing_tool_is_no_answer_and_builds_nothing(
@@ -516,8 +556,8 @@ def test_each_slice_is_built_as_its_leg_builds_and_their_union_held_to_the_censu
     lane = _lane(monkeypatch, tmp_path)
     artifact_dir = _record_census(tmp_path)
     assert dry_run_slices() == ExitStatus(0)
-    legs = [CppLeg(number) for number in (1, 2, 3)]
-    build_dirs = [tmp_path / "cpp" / f"build-mutation-{number}" for number in (1, 2, 3)]
+    legs = [CppLeg(number) for number in (1, 2)]
+    build_dirs = [tmp_path / "cpp" / f"build-mutation-{number}" for number in (1, 2)]
     assert lane.configured == list(zip(legs, build_dirs, strict=True))
     assert [paths.build_dir for _cmake, paths in lane.built] == build_dirs
     assert [leg for leg, _report_dir in lane.dry_runs] == legs
@@ -528,8 +568,7 @@ def test_each_slice_is_built_as_its_leg_builds_and_their_union_held_to_the_censu
     assert not any(report_dir.exists() for _leg, report_dir in lane.dry_runs)
     assert list(artifact_dir.iterdir()) == [artifact_dir / CPP_WHOLE_CENSUS]
     assert (
-        capsys.readouterr().out
-        == f"{GATE}: slices of 2, 1, 1 union to the whole tree's 4 mutants\n"
+        capsys.readouterr().out == f"{GATE}: slices of 2, 2 union to the whole tree's 4 mutants\n"
     )
 
 
@@ -537,7 +576,8 @@ def test_a_slice_whose_build_carries_what_the_census_lacks_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[Prose]
 ) -> None:
     """A mutant only a slice's build carries is refused, as the merge refuses it."""
-    carried = {**_CARRIED, CppLeg(2): {_B: [MutantId("m:b:1"), MutantId("m:b:9")]}}
+    renamed = {**_SLICES[1], _B: [MutantId("m:b:1"), MutantId("m:b:9")]}
+    carried = {**_CARRIED, CppLeg(2): renamed}
     _ = _lane(monkeypatch, tmp_path, _Answers(carried=carried))
     _ = _record_census(tmp_path)
     assert dry_run_slices() == ExitStatus(1)
@@ -601,8 +641,13 @@ def _never_slices() -> ExitStatus:
     raise AssertionError
 
 
-@pytest.mark.parametrize("face", [["--census"], ["--compare", "legs"], ["--slices"]])
-def test_a_branch_moving_nothing_the_fact_rests_on_runs_neither_face(
+def _never_sweeps() -> ExitStatus:
+    """Fail the test if the gate reaches for the slices' sweeps."""
+    raise AssertionError
+
+
+@pytest.mark.parametrize("face", [["--census"], ["--compare", "legs"], ["--slices"], ["--sweeps"]])
+def test_a_branch_moving_nothing_the_fact_rests_on_runs_no_face(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, face: list[CommandWord]
 ) -> None:
     """Out of scope, the gate passes without building or reading a report."""
@@ -615,6 +660,7 @@ def test_a_branch_moving_nothing_the_fact_rests_on_runs_neither_face(
     monkeypatch.setattr(check_cpp_slices_census, "census", _never_census)
     monkeypatch.setattr(check_cpp_slices_census, "compare", _never_compare)
     monkeypatch.setattr(check_cpp_slices_census, "dry_run_slices", _never_slices)
+    monkeypatch.setattr(check_cpp_slices_census, "sweeps", _never_sweeps)
     monkeypatch.setattr("sys.argv", ["check_cpp_slices_census", *face])
     assert check_cpp_slices_census.main() == ExitStatus(0)
 
@@ -635,6 +681,7 @@ def test_in_scope_the_census_face_s_verdict_is_the_census_s(
     monkeypatch.setattr(check_cpp_slices_census, "census", refusing)
     monkeypatch.setattr(check_cpp_slices_census, "compare", _never_compare)
     monkeypatch.setattr(check_cpp_slices_census, "dry_run_slices", _never_slices)
+    monkeypatch.setattr(check_cpp_slices_census, "sweeps", _never_sweeps)
     monkeypatch.setattr("sys.argv", ["check_cpp_slices_census", "--census"])
     assert check_cpp_slices_census.main() == ExitStatus(2)
 
@@ -655,7 +702,29 @@ def test_in_scope_the_slices_face_s_verdict_is_the_slices_s(
     monkeypatch.setattr(check_cpp_slices_census, "census", _never_census)
     monkeypatch.setattr(check_cpp_slices_census, "compare", _never_compare)
     monkeypatch.setattr(check_cpp_slices_census, "dry_run_slices", refusing)
+    monkeypatch.setattr(check_cpp_slices_census, "sweeps", _never_sweeps)
     monkeypatch.setattr("sys.argv", ["check_cpp_slices_census", "--slices"])
+    assert check_cpp_slices_census.main() == ExitStatus(1)
+
+
+def test_in_scope_the_sweeps_face_s_verdict_is_the_sweeps_s(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A branch moving what the fact rests on gets the exit status of the sweeps held."""
+
+    def the_tree() -> Path:
+        return tmp_path
+
+    def refusing() -> ExitStatus:
+        return ExitStatus(1)
+
+    monkeypatch.setattr(check_cpp_slices_census, "git_toplevel", the_tree)
+    monkeypatch.setattr(check_cpp_slices_census, "gate_runs", _in_scope)
+    monkeypatch.setattr(check_cpp_slices_census, "census", _never_census)
+    monkeypatch.setattr(check_cpp_slices_census, "compare", _never_compare)
+    monkeypatch.setattr(check_cpp_slices_census, "dry_run_slices", _never_slices)
+    monkeypatch.setattr(check_cpp_slices_census, "sweeps", refusing)
+    monkeypatch.setattr("sys.argv", ["check_cpp_slices_census", "--sweeps"])
     assert check_cpp_slices_census.main() == ExitStatus(1)
 
 
@@ -676,6 +745,7 @@ def test_in_scope_the_compare_face_s_verdict_is_the_comparison_s(
     monkeypatch.setattr(check_cpp_slices_census, "census", _never_census)
     monkeypatch.setattr(check_cpp_slices_census, "compare", refusing)
     monkeypatch.setattr(check_cpp_slices_census, "dry_run_slices", _never_slices)
+    monkeypatch.setattr(check_cpp_slices_census, "sweeps", _never_sweeps)
     legs_dir = tmp_path / "legs"
     monkeypatch.setattr("sys.argv", ["check_cpp_slices_census", "--compare", str(legs_dir)])
     assert check_cpp_slices_census.main() == ExitStatus(1)
@@ -688,6 +758,7 @@ def test_in_scope_the_compare_face_s_verdict_is_the_comparison_s(
         ["--unknown"],
         ["--census", "--compare", "legs"],
         ["--census", "--slices"],
+        ["--census", "--sweeps"],
         ["--slices", "--compare", "legs"],
         ["--compare"],
     ],

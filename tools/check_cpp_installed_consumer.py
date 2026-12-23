@@ -36,7 +36,7 @@ from typing import NamedTuple
 from tools._branch_diff import branch_changes
 from tools._common import CommandWord, RelPath, emit, find_executable, run_capture
 from tools._progress import reported, reporting
-from tools._resources import detect_cpus
+from tools._resources import cpp_build_jobs
 
 from aletheia.common_types import ExitStatus, Prose
 
@@ -105,7 +105,7 @@ def steps(work: Path, cmake: CommandWord) -> list[Step]:
         ),
         Step(
             Prose("build the consumer"),
-            _words(cmake, word("--build"), build, word("--parallel"), word(str(detect_cpus()))),
+            _words(cmake, word("--build"), build, word("--parallel"), word(str(cpp_build_jobs()))),
         ),
         *(Step(Prose(f"run {program}"), _words(build / program)) for program in PROGRAMS),
     ]

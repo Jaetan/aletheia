@@ -46,9 +46,11 @@ green. Three pieces:
 3. Keep the local pre-push hook as the fast feedback loop; the PR check is the
    un-bypassable backstop.
 
-**Cost:** one ~30–60 min job. The repo is **public**, so Actions minutes are
-free on standard runners. The Agda build dominates a cold run (~15 min); the
-cabal-store cache amortizes it to seconds on subsequent runs.
+**Cost:** the repo is **public**, so Actions minutes are free on standard
+runners. Every job of every workflow ends within 25 minutes, with every cache
+empty too, and names that limit (`python/tests/test_job_limits.py`): a job that
+nears it is cut in more parts. A round with empty caches is longer than one
+job, since each workflow's jobs wait for its preparation (below).
 
 This also aligns with the gate-claim-integrity philosophy: the GHA run log is
 falsifiable, server-side evidence the gates ran.
@@ -74,9 +76,8 @@ followed.
    section), so every subsequent PR is gated.
 
 **Mutation testing → required (2026-06-20).** The `mutation testing` check (the
-Python, Go, C++ and Rust drift gate in `pr-heavy-lanes.yml`, the C++ lane as nine
-legs, three per mutation tree, and the Go lane as two shards, both merged by the
-`mutation merge` job) follows the same
+Python, Go, C++ and Rust drift gate in `pr-heavy-lanes.yml`, each binding's sweep
+in parts that the `mutation merge` job merges) follows the same
 advisory-green → required rollout. But because its heavy caches (Mull-from-source,
 the build tree) only seed on `push: main`, adding it to the ruleset is gated on a
 **cache-seeding proof**, not merely a green PR:
@@ -230,11 +231,26 @@ erroring silently in GHA. Fixed to `python3 -m tools.<check>`.
 The full sweep lives in
 [`.github/workflows/pr-full-ci.yml`](../../.github/workflows/pr-full-ci.yml)
 (it was the v1 draft formerly inlined here). It runs `tools/run_ci.py` on
-`pull_request` + `push: main` in two parts on two runners, each the build and
-some of the lanes (`--lanes`), and a job named `tools/run_ci.py (all gates)`
-passes only when both parts did. It installs the toolchain via `ghcup`
-directly (no third-party action to SHA-pin), declares a read-only
-`permissions:` block, and caches GHC, the cabal store and agda-stdlib. It passes the
+`pull_request` + `push: main` in parts, each on a runner of its own running the
+build and some of the lanes (`--lanes`), and a job named
+`tools/run_ci.py (all gates)` passes only when every part did. It declares a
+read-only `permissions:` block.
+
+GHC, Agda and the kernel library come from
+[`.github/workflows/prepare.yml`](../../.github/workflows/prepare.yml), which
+every workflow that builds the kernel calls before its own jobs. It installs
+the toolchain via `ghcup` directly (no third-party action to SHA-pin), saves
+GHC and the cabal store in the caches, builds the library over the newest
+build tree saved, and hands both to the jobs of its run as artifacts. A job
+takes the toolchain from the caches, or from the artifact where a cache has
+none, and the library's tree from the artifact. So no job compiles Agda beside
+its own work, and the kernel is compiled again only where that is the point: by
+the release, which ships what it built from empty, and by the
+reproducible-build gate. GitHub reads a required check whose job was skipped as
+passed, and skips a job when one it needs fails, so a job that reports a
+required check always runs, and fails unless each job it needs succeeded.
+
+The workflow passes the
 repo's own GHA meta-gates locally (`actionlint`, `check_action_pins`,
 `check_workflow_permissions`) and `check-spdx-headers`. The toolchain steps —
 especially the C++/LLVM lane — are the expected iteration points on the first

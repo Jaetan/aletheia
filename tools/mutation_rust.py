@@ -94,7 +94,7 @@ RUST_MERGE_STAGE = "merge"
 # Jobs a CI sweep is spread over, and the shards each runs side by side.  Both
 # are fixed, whatever CPUs a job is given: every job deals the same number of
 # shards, which is what makes the jobs' shards partition the listing.
-RUST_JOBS = 2
+RUST_JOBS = 4
 RUST_JOB_SHARDS = 4
 
 # Beside a job's reports, the listing it swept its part of, which the merge

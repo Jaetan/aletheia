@@ -33,7 +33,6 @@ from tools._ci_steps import (
     AGDA_GATES_STEP,
     AGDA_SHAKE_TARGETS,
     CPP_COMPILERS,
-    CPP_LINT_LANE,
     FAST_STEPS,
     HEAVY_STEPS,
     ROOT_PYTHON,
@@ -46,13 +45,13 @@ from tools._ci_steps import (
 from tools._ci_tool_fact_steps import MUTATION_STEP, register_mutation_fact_steps
 from tools._common import (
     CPP_CONFIGURE_STEP,
-    CPP_LINT_TREE,
     GateName,
     RelPath,
     find_executable,
     git_ls_files,
     run_capture,
 )
+from tools._cpp_trees import LINT_LANE, LINT_TREE, LOCALS_LANE
 from tools._records import records_dir
 from tools._resources import cpu_budget
 from tools._run_ci_options import LaneName, parse_args
@@ -410,8 +409,10 @@ def test_the_compile_database_gates_run_beside_the_test_build(tmp_path: Path) ->
     The lane's first step configures the lint tree with the binding's
     compilers; clang-tidy lints from that tree's database and the checks after
     it read a database that exists; the clang-tidy facts gate, last, reads none
-    and runs the lane's clang-tidy.  The cpp lane, which builds and runs the
-    tests, holds none of them, so none waits for that build.
+    and runs the lane's clang-tidy.  The const-locals gate, as long as
+    clang-tidy, has a lane and a tree of its own, so another machine can run
+    it.  The cpp lane, which builds and runs the tests, holds none of them,
+    so none waits for that build.
     """
     runner = ci_runner(tmp_path)
     register_all_steps(runner, ["cabal", "run", "shake", "--"], runner.opts)
@@ -420,18 +421,20 @@ def test_the_compile_database_gates_run_beside_the_test_build(tmp_path: Path) ->
         "clang-tidy",
         "check-clang-tidy-coverage",
         "check-cpp-ast",
-        "check-cpp-const-locals",
         "check-clang-tidy-facts",
     ]
-    lane = [step for step in runner.registered_steps if step.lane == CPP_LINT_LANE]
+    locals_gates = ["cpp-locals configure", "check-cpp-const-locals"]
+    lane = [step for step in runner.registered_steps if step.lane == LINT_LANE]
     assert [step.name for step in lane] == gates
+    beside = [step.name for step in runner.registered_steps if step.lane == LOCALS_LANE]
+    assert beside == locals_gates
     configure, tidy = str(lane[0].cmd), str(lane[1].cmd)
-    assert _build_dir(configure) == CPP_LINT_TREE
+    assert _build_dir(configure) == LINT_TREE
     assert CPP_COMPILERS in configure
-    assert tidy.endswith(f" -p {CPP_LINT_TREE} cpp/src/ cpp/tests/ cpp/benchmarks/")
+    assert tidy.endswith(f" -p {LINT_TREE} cpp/src/ cpp/tests/ cpp/benchmarks/")
     cpp = [step.name for step in runner.registered_steps if step.lane == "cpp"]
     assert "ctest" in cpp
-    assert not set(gates) & set(cpp)
+    assert not {*gates, *locals_gates} & set(cpp)
 
 
 def test_every_python_suite_step_draws_the_ci_profile(tmp_path: Path) -> None:
@@ -453,7 +456,7 @@ def test_every_python_suite_step_draws_the_ci_profile(tmp_path: Path) -> None:
 _TOOL_FACT_GATES = {
     "check-clang-format-config": (LaneName("misc"), "tools.check_clang_format_config"),
     "check-agda-interface-reuse": (LaneName("agda"), "tools.check_agda_interface_reuse"),
-    "check-clang-tidy-facts": (LaneName(CPP_LINT_LANE), "tools.check_clang_tidy_facts"),
+    "check-clang-tidy-facts": (LINT_LANE, "tools.check_clang_tidy_facts"),
     "check-json-cleanup-abort": (LaneName("cpp"), "tools.check_json_cleanup_abort"),
 }
 

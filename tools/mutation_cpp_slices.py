@@ -31,14 +31,14 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
-# Slices the lane is swept in.  Three, because at three the partition is
-# within half a percent of even over the recorded weights, which the merge
-# measures on every run by printing what the heaviest slice costs against an
-# equal share, while the fixed cost each job pays before it sweeps (the
-# toolchain, the library and the mutation build) is paid three times rather
-# than more.  Whether three stays right is the scheduled review's question,
-# answered from that print (docs/operations/MUTATION.md).
-CPP_SLICES = 3
+# Slices the lane is swept in.  The least number that keeps a leg inside its
+# job's budget, since every job pays the same fixed cost before it sweeps (the
+# toolchain, the library and the mutation build).  A slice holds whole files,
+# so no number brings a leg below the heaviest file's sweep.  The merge prints
+# on every run what the heaviest slice costs beside the whole, and whether the
+# number stays right is the scheduled review's question, answered from that
+# print (docs/operations/MUTATION.md).
+CPP_SLICES = 2
 
 # Where the mutation build compiles the library from, and the benchmarks'
 # directory, whose header the test binary instantiates.  A mutant's site is a

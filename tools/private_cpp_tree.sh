@@ -46,5 +46,6 @@ if [ ! -f "$tree/CMakeCache.txt" ]; then
 fi
 [ "${#targets[@]}" -gt 0 ] || exit 0
 tree=$(cd "$tree" && pwd)
-CCACHE_BASEDIR=$tree cmake --build "$tree" --target "${targets[@]}" > "$log" 2>&1 \
+CCACHE_BASEDIR=$tree cmake --build "$tree" --parallel "$(($(nproc) < 8 ? $(nproc) : 8))" \
+    --target "${targets[@]}" > "$log" 2>&1 \
     || { status=$?; cat "$log" >&2; exit "$status"; }

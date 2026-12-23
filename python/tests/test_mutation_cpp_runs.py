@@ -166,8 +166,7 @@ def test_the_legs_sum_to_the_tenth_the_record_keeps(tmp_path: Path) -> None:
     """The slices add up file by file, rounded once at the end."""
     figures: dict[CppLeg, FileRuns] = {
         CppLeg(1): {_A: SuiteRuns(1.04), _B: SuiteRuns(0.5)},
-        CppLeg(2): {_A: SuiteRuns(1.04)},
-        CppLeg(3): {_B: SuiteRuns(3.0)},
+        CppLeg(2): {_A: SuiteRuns(1.04), _B: SuiteRuns(3.0)},
     }
     for leg, runs in figures.items():
         _ = (tmp_path / f"{leg.report_name}{CPP_LEG_RUNS_SUFFIX}").write_text(json.dumps(runs))

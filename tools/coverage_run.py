@@ -70,6 +70,7 @@ from tools._common import (
     write_workflow_line,
 )
 from tools._progress import reported, reporting
+from tools._resources import cpp_build_jobs
 from tools.mutation_run import BINDING_DIRS, KERNEL_PATHS, bindings_in_scope
 
 from aletheia.common_types import Prose
@@ -385,6 +386,10 @@ class CoverageError(RuntimeError):
     """A step of a measurement that did not produce what the next step reads."""
 
 
+# Compile the C++ coverage tree, every target.
+CPP_BUILD_COMMAND = ["cmake", "--build", str(CPP_BUILD_DIR), "--parallel", str(cpp_build_jobs())]
+
+
 def _cpp_build_tree() -> None:
     """Configure and build the instrumented tree, refusing without the toolchain or the kernel."""
     for tool in ("clang++-23", "llvm-profdata-23", "llvm-cov-23", "cmake", "ctest"):
@@ -405,8 +410,10 @@ def _cpp_build_tree() -> None:
         "-DCMAKE_C_COMPILER=clang-23",
         "-DCMAKE_CXX_COMPILER=clang++-23",
     ]
-    build = ["cmake", "--build", str(CPP_BUILD_DIR), "--parallel"]
-    for cmd, label in ((configure, "coverage cpp (configure)"), (build, "coverage cpp (build)")):
+    for cmd, label in (
+        (configure, "coverage cpp (configure)"),
+        (CPP_BUILD_COMMAND, "coverage cpp (build)"),
+    ):
         error = _run(cmd, cwd=REPO_ROOT / "cpp", label=label)
         if error is not None:
             raise CoverageError(error)

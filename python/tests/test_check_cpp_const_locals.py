@@ -22,8 +22,9 @@ from _executors import DrivenExecutor
 
 from tools import _clang_query as clang_query
 from tools import check_cpp_const_locals as gate
-from tools._clang_query import CompileArg, Query, QueryOutput, UnitPath
+from tools._clang_query import CompileArg, Query, QueryOutput, UnitPath, translation_units
 from tools._common import RelPath, WorkerCount
+from tools._cpp_trees import LOCALS_TREE, compile_database
 from tools._ratchet import CanonicalText, RowKey, as_row
 from tools.check_cpp_const_locals import (
     BindName,
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from tools._common import ExecutorFactory
+    from tools._cpp_trees import CppTree
 
 _FILE = RelPath("cpp/src/a.cpp")
 _UNIT = UnitPath("/unit.cpp")
@@ -577,7 +579,7 @@ def test_an_empty_pending_set_compiles_nothing() -> None:
 
 def test_a_compile_command_loses_its_output_and_gains_a_syntax_check(tmp_path: Path) -> None:
     """Both database spellings, arguments and command, keep their flags and drop `-o FILE`."""
-    database = tmp_path / gate.COMPILE_DB
+    database = tmp_path / compile_database(LOCALS_TREE)
     database.parent.mkdir(parents=True)
     entries = [
         {
@@ -667,7 +669,7 @@ def test_each_file_is_resolved_on_the_executor_handed_in(
 
     The files compiled are counted on stderr.
     """
-    database = tmp_path / gate.COMPILE_DB
+    database = tmp_path / compile_database(LOCALS_TREE)
     database.parent.mkdir(parents=True)
     _ = database.write_text(
         json.dumps([{"file": "/unit.cpp", "directory": "/b", "arguments": ["cc"]}]),
@@ -751,26 +753,31 @@ def test_a_count_below_one_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_missing_compile_database_fails_the_gate(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Without the lint tree's database the gate cannot run, and says how to configure it."""
+    """Without the database of its own tree the gate cannot run, and says how to configure it."""
     printed = _printed(monkeypatch)
     monkeypatch.setattr("sys.argv", ["check_cpp_const_locals"])
     monkeypatch.setattr(clang_query, "git_toplevel", lambda: tmp_path)
     assert gate.main() == ExitStatus(1)
-    assert "is missing, so the gate cannot run" in printed[0]
+    assert printed == [translation_units(tmp_path, LOCALS_TREE)]
 
 
-def _one_unit(_repo: Path) -> list[UnitPath]:
+def _one_unit(_repo: Path, _tree: CppTree) -> list[UnitPath]:
     """List one unit, as the compile database would."""
     return [UnitPath("/u.cpp")]
 
 
-def _no_units(_repo: Path) -> list[UnitPath]:
+def _no_units(_repo: Path, _tree: CppTree) -> list[UnitPath]:
     """List no unit."""
     return []
 
 
 def _failed_query(
-    _repo: Path, _units: list[UnitPath], _query: Query, *, executor: ExecutorFactory
+    _repo: Path,
+    _tree: CppTree,
+    _units: list[UnitPath],
+    _query: Query,
+    *,
+    executor: ExecutorFactory,
 ) -> Prose:
     """Fail, as the query helper reports a failed clang-query."""
     del executor
@@ -778,7 +785,12 @@ def _failed_query(
 
 
 def _no_outputs(
-    _repo: Path, _units: list[UnitPath], _query: Query, *, executor: ExecutorFactory
+    _repo: Path,
+    _tree: CppTree,
+    _units: list[UnitPath],
+    _query: Query,
+    *,
+    executor: ExecutorFactory,
 ) -> list[QueryOutput]:
     """Print nothing, as clang-query over no unit does."""
     del executor

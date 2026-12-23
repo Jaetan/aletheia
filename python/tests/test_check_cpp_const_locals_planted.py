@@ -22,6 +22,7 @@ from tools import _clang_query as clang_query
 from tools import check_cpp_const_locals as gate
 from tools._clang_query import UnitPath, query_unit
 from tools._common import RelPath, WorkerCount
+from tools._cpp_trees import LOCALS_TREE, compile_database
 from tools.check_cpp_const_locals import (
     Candidate,
     Compiled,
@@ -197,7 +198,7 @@ def _planted_tree(root: Path) -> Planted:
         (root / header).parent.mkdir(parents=True, exist_ok=True)
         _ = (root / header).write_text(text, encoding="utf-8")
     unit = root / rel
-    database = root / gate.COMPILE_DB
+    database = root / compile_database(LOCALS_TREE)
     database.parent.mkdir(parents=True)
     include = " ".join(f"-I{root / 'cpp' / where}" for where in _INCLUDE_PATH)
     entry = {
@@ -235,7 +236,7 @@ def test_the_real_query_and_compiler_find_exactly_the_planted_const_locals(
     planted = _planted_tree(tmp_path)
     script = tmp_path / "gate.query"
     _ = script.write_text(gate.QUERY, encoding="utf-8")
-    output = query_unit(tmp_path, script, planted.unit)
+    output = query_unit(tmp_path, LOCALS_TREE, script, planted.unit)
     printed = {path for path, _ in _BOUND.findall(output)}
     assert str(tmp_path / "cpp/vendor/planted_vendor.hpp") not in printed
     assert str(tmp_path / "cpp/tests/../vendor/planted_relative.hpp") in printed

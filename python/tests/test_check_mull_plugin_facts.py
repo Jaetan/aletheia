@@ -587,7 +587,7 @@ def test_no_configured_tree_is_no_answer(
     assert len(asked) == 1
     assert capsys.readouterr().out == (
         f"{_GATE}: no configured mutation tree: none of cpp/build-mutation, cpp/build-mutation-1,"
-        + f" cpp/build-mutation-2, cpp/build-mutation-3 under {root} holds {COMPILE_DATABASE}\n"
+        + f" cpp/build-mutation-2 under {root} holds {COMPILE_DATABASE}\n"
     )
 
 

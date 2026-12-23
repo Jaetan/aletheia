@@ -11,7 +11,7 @@ that binds it to a non-const reference, ``std::format`` and Catch2's assertion
 macros among them.  A clean clang-tidy run therefore says nothing about such
 locals, so this gate asks the compiler.
 
-clang-query lists every candidate the lint tree's units declare: a local of
+clang-query lists every candidate the units of the gate's own tree declare: a local of
 automatic or static storage that is not const (a constexpr one is), not a parameter,
 a reference or a pointer (the lint check leaves a pointer's own constness
 alone, and so does this gate), and not one the compiler declares itself.  A
@@ -51,7 +51,7 @@ declaration that only fails beside another breaks; the bisection still ends, at
 the single candidates.
 
 The fuzz harnesses build in a tree of their own, with the fuzzer's
-instrumentation, and are outside the lint tree's database and so outside this
+instrumentation, and are outside that tree's database and so outside this
 gate.
 
 An exemption is a row of ``docs/CPP_CONST_LOCALS.yaml``, keyed by file and by
@@ -59,7 +59,7 @@ the declaration's text, enforced both ways as the other C++ ratchets are; a row
 needs user approval, on the same footing as a ``NOLINT`` suppression.
 
 Run: ``python -m tools.check_cpp_const_locals`` (exit 0 = clean, 1 = findings, or
-the lint tree or the record could not be read, 2 = a refused option).
+the tree or the record could not be read, 2 = a refused option).
 """
 
 from __future__ import annotations
@@ -77,7 +77,6 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, cast
 
 from tools._clang_query import (
-    COMPILE_DB,
     CPP_ROOT,
     CompileArg,
     PrintedPath,
@@ -87,6 +86,7 @@ from tools._clang_query import (
     unit_arguments,
 )
 from tools._common import RelPath, WorkerCount, emit
+from tools._cpp_trees import LOCALS_TREE, compile_database
 from tools._progress import ItemCount, counted, reporting
 from tools._ratchet import CanonicalText, RatchetRows, RowKey, as_row, read_ratchet_rows
 
@@ -536,7 +536,8 @@ def resolve(
 def compile_commands(repo: Path) -> dict[UnitPath, CompileCommand]:
     """Read every unit's compile command, its output file dropped and a syntax check asked for."""
     entries = cast(
-        "list[DatabaseEntry]", json.loads((repo / COMPILE_DB).read_text(encoding="utf-8"))
+        "list[DatabaseEntry]",
+        json.loads((repo / compile_database(LOCALS_TREE)).read_text(encoding="utf-8")),
     )
     commands: dict[UnitPath, CompileCommand] = {}
     for entry in entries:
@@ -671,7 +672,7 @@ def main() -> ExitStatus:
     jobs = cast("WorkerCount", parser.parse_args().jobs)
     if jobs < 1:
         parser.error("--jobs takes a positive count")
-    queried = query_tree(QUERY)
+    queried = query_tree(LOCALS_TREE, QUERY)
     if queried is None:
         return ExitStatus(1)
     recorded = read_ratchet_rows(queried.repo, ALLOWLIST, "locals")

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from _workflows import CachePath, StepId, every_job
+from _workflows import CachePath, JobName, ShellText, StepId, every_job
 
 if TYPE_CHECKING:
     from _workflows import JobSteps, Step
@@ -34,10 +34,13 @@ THE_TEST = "[ -f build/libaletheia-ffi.so ]"
 
 # The gate that must have a tree handed to it: it builds over what the tree holds,
 # then twice from clean, cleaning before each, and requires the three to agree, so
-# without a restored tree its first build would be a third clean one and the
-# comparison of an incremental build with clean ones would not happen.  Named by
+# without the tree the preparation built its first build would be a third clean
+# one, and the library every job of the run loads would go uncompared.  Named by
 # what it runs rather than by its job's name, which is the thing an edit renames.
 THE_CLEAN_BUILD_GATE = "tools.check_reproducible_build"
+
+# The file the preparation packs the kernel's tree into, as a job unpacks it.
+KERNEL_TREE_FILE = ShellText("kernel-tree/kernel-tree.tar.zst")
 
 
 def _saves_the_build_tree(step: Step) -> bool:
@@ -76,13 +79,30 @@ def _caches_the_build_tree(step: Step) -> bool:
     return "actions/cache" in step.get("uses", "") and key.startswith("build-tree-")
 
 
-def test_the_clean_build_gate_builds_over_a_restored_tree() -> None:
-    """The lane running the reproducible-build gate restores a build tree first, and saves none.
+def test_the_build_tree_is_restored_by_the_preparation_alone() -> None:
+    """One job restores the newest saved tree and builds over it; every other takes what it built.
 
-    The gate's claim is that a build over another tree's history makes the same
-    library as two clean builds, and it reads the history from the tree the lane
-    restores before it runs.  Saving stays with the sweep that type-checks every
-    module.
+    It saves none, since its build type-checks the runtime closure at most.
+    """
+    restoring = [
+        job
+        for job in every_job()
+        if any(
+            _caches_the_build_tree(step) and "actions/cache/restore" in step.get("uses", "")
+            for step in job.steps
+        )
+    ]
+    assert [job.label for job in restoring] == [JobName("prepare.yml:kernel")]
+    assert not any(_saves_the_build_tree(step) for step in restoring[0].steps)
+
+
+def test_the_clean_build_gate_builds_over_the_tree_the_run_built() -> None:
+    """The lane running the reproducible-build gate unpacks the kernel's tree first, saving none.
+
+    The gate's claim is that the library a build over another tree's history
+    makes, the one every job of the run loads, is that of two clean builds, and
+    it reads that library from the tree unpacked before it runs.  Saving stays
+    with the sweep that type-checks every module.
     """
     lanes = [
         job
@@ -94,15 +114,9 @@ def test_the_clean_build_gate_builds_over_a_restored_tree() -> None:
         gate = next(
             n for n, step in enumerate(job.steps) if THE_CLEAN_BUILD_GATE in step.get("run", "")
         )
-        restores = [
-            n
-            for n, step in enumerate(job.steps)
-            if _caches_the_build_tree(step) and "actions/cache/restore" in step.get("uses", "")
-        ]
-        assert restores, f"{job.label} runs the clean-build gate over no restored build tree"
-        assert all(n < gate for n in restores), (
-            f"{job.label} restores its build tree after the gate"
-        )
+        unpacks = [n for n, step in enumerate(job.steps) if KERNEL_TREE_FILE in step.get("run", "")]
+        assert unpacks, f"{job.label} runs the clean-build gate over no tree the run built"
+        assert all(n < gate for n in unpacks), f"{job.label} unpacks its tree after the gate"
         assert not any(_saves_the_build_tree(step) for step in job.steps), (
             f"{job.label} runs the clean-build gate and saves a build tree"
         )
