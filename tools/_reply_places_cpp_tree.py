@@ -7,7 +7,7 @@ with, parses a file as clang-23 compiles it.  The gate loads it from the path
 the toolchain's ``libclang1-23`` package installs it at, and where nothing loads
 from there it exits 2 naming that path, since a gate passing over the C++
 binding would hold nothing of it.  The flags a file is compiled with are in
-the compile database the configure of ``cpp/build`` writes, and
+the compile database the configure of ``cpp/build-database`` writes, and
 ``compile_commands`` exits 2 naming its path where that tree has none; a file
 the database names no command for, a header, is parsed with
 ``cpp/src/client.cpp``'s.
@@ -36,6 +36,7 @@ from functools import cache, lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, NewType, Protocol, TypedDict, cast
 
+from tools._cpp_trees import DATABASE_TREE, compile_database
 from tools._reply_places import (
     REPO_ROOT,
     CodePoint,
@@ -65,8 +66,8 @@ if TYPE_CHECKING:
 
 # The libclang of the Clang 23 toolchain, at the path its libclang1-23 package installs.
 LIBCLANG = Path("/usr/lib/llvm-23/lib/libclang-23.so.23")
-# The compile database the configure of the C++ test tree writes.
-COMPILE_COMMANDS = Path(__file__).resolve().parents[1] / "cpp" / "build" / "compile_commands.json"
+# The compile database the configure of the gate's own C++ tree writes.
+COMPILE_COMMANDS = REPO_ROOT / compile_database(DATABASE_TREE)
 # The file whose command a file the database names none for is parsed with.
 _LIBRARY_UNIT = REPO_ROOT / "cpp" / "src" / "client.cpp"
 
@@ -147,11 +148,11 @@ def libclang() -> Path:
 
 
 def compile_commands() -> Path:
-    """Return the path of the C++ test tree's compile database, exiting with code 2 where absent."""
+    """Return the path of the C++ compile database, exiting with code 2 where absent."""
     if not COMPILE_COMMANDS.is_file():
         _ = sys.stderr.write(
             f"check-limits-parity: {COMPILE_COMMANDS} is missing;"
-            + " configure cpp/build, which writes it\n"
+            + f" configure cpp/{DATABASE_TREE}, which writes it\n"
         )
         sys.exit(2)
     return COMPILE_COMMANDS

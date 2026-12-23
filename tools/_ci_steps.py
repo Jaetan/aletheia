@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 
 from tools._branch_diff import branch_changes
 from tools._ci_consumer_steps import register_consumer_steps
+from tools._ci_cpp_database_steps import register_database_steps
 from tools._ci_isolation_steps import register_isolation_steps
 from tools._ci_opt_in_steps import register_opt_in_steps
 from tools._ci_tool_fact_steps import register_mutation_fact_steps, register_tool_fact_steps
@@ -35,14 +36,13 @@ from tools._common import (
     CPP_BUILD_STEP,
     CPP_COMPILERS,
     CPP_CONFIGURE_STEP,
-    CPP_DATABASE_TESTS,
-    CPP_LINT_LANE,
-    CPP_LINT_TREE,
     EXCEL_CARGO_TEST_BUILD_STEP,
     PYTEST_SUITE_ARGS,
+    REPRODUCIBLE_BUILD_STEP,
     GateName,
 )
-from tools._resources import cpp_build_jobs, cpu_budget
+from tools._resources import cpp_build_jobs
+from tools._run_ci_options import LaneName
 
 if TYPE_CHECKING:
     from tools._run_ci_options import OptInOptions
@@ -153,11 +153,14 @@ FAST_STEPS: frozenset[str] = frozenset(
 )
 
 
-# The staleness gate's step, which run() runs alone after every lane, since it
-# relinks the library the lanes read; and the configure of the lint tree, which
-# the lint lane's steps need by the name both spell.
 BUILD_STALENESS_STEP = GateName("build staleness")
-LINT_CONFIGURE_STEP = GateName("clang-tidy configure")
+# The steps run() runs after every lane, each alone and in this order: the
+# staleness gate relinks the library the lanes read, and the reproducible-build
+# gate deletes it for its clean builds.
+STEPS_AFTER_THE_LANES = (BUILD_STALENESS_STEP, REPRODUCIBLE_BUILD_STEP)
+# The lane running the whole Python suite in its other modes, beside the
+# Python lane.
+PYTHON_MODES_LANE = LaneName("python-modes")
 
 
 # The cgo-free build of every package, keeping nothing: a module holding one
@@ -344,10 +347,10 @@ def _run_binding_tests(runner: Runner) -> None:
     # Deterministic pytest lane.
     # The cross-CLI parity harness (tests/test_cli_parity.py) and the tests
     # reading the C++ compile database (CPP_DATABASE_TESTS) are excluded from
-    # every python-lane pytest invocation: they need the C++ CLI binary or the
-    # configure that the cpp lane makes, which a python lane running beside it
-    # or on another runner does not have.  Each runs once as its own step in
-    # the cpp lane (see below), where lane serialism guarantees what it needs.
+    # every run of the whole suite: they need the C++ CLI binary the cpp lane
+    # builds or the configure the cpp-database lane makes, which a Python lane
+    # running beside them or on another runner does not have.  Each runs once,
+    # as a step of the lane that makes what it needs.
     runner.step(
         "pytest",
         [runner.python, "-m", "pytest", *PYTEST_SUITE_ARGS],
@@ -374,9 +377,9 @@ def _run_binding_tests(runner: Runner) -> None:
     )
     # Doc-example fence harness.  Runs from the repo root (cwd=repo_root → would
     # infer the "misc" lane), but it is a pytest invocation sharing the Python
-    # toolchain, so pin it to the "python" lane explicitly to keep all pytest
-    # runs serial within one lane (the lane invariant; cwd-based inference can't
-    # see that a repo-root `python -m pytest` belongs with the python/ steps).
+    # toolchain, so pin it to the "python" lane explicitly (cwd-based inference
+    # can't see that a repo-root `python -m pytest` belongs with the python/
+    # steps).
     # ``pythonpath`` puts python/tests on the path, where the repo-root
     # conftest.py imports the suite's canonical signal from.
     runner.step(
@@ -397,6 +400,9 @@ def _run_binding_tests(runner: Runner) -> None:
         lane="python",
         needs=(BUILD_STEP,),
     )
+    # The whole suite again in two other modes, in a lane of their own beside
+    # the deterministic one: two runs share no file but caches, which decide no
+    # result.
     # Python -X dev mode (Cat 34a).
     runner.step(
         "pytest -X dev",
@@ -409,6 +415,7 @@ def _run_binding_tests(runner: Runner) -> None:
             *PYTEST_SUITE_ARGS,
         ],
         cwd=runner.repo_root / "python",
+        lane=PYTHON_MODES_LANE,
         needs=(BUILD_STEP,),
     )
     # Random-order test isolation (Cat 14f).
@@ -423,6 +430,7 @@ def _run_binding_tests(runner: Runner) -> None:
             *PYTEST_SUITE_ARGS,
         ],
         cwd=runner.repo_root / "python",
+        lane=PYTHON_MODES_LANE,
         needs=(BUILD_STEP,),
     )
     # Cover EVERY Go package, not just ./aletheia/: every module of the workspace,
@@ -453,20 +461,13 @@ def _run_binding_tests(runner: Runner) -> None:
     # resolves to the runner's clang-18 / g++ (clang < 19 mis-handles the C++23
     # <expected> libstdc++ ships); clang-23 is version-pinned + installed by the
     # workflow via apt.llvm.org (no update-alternatives roulette).  The tree's
-    # cache goes first, as the lint tree's does (see the clang-tidy steps).
+    # cache goes first, as each database tree's does
+    # (tools/_ci_cpp_database_steps.py); the objects stay, so the build
+    # recompiles only what the flags change.
     runner.step(
         CPP_CONFIGURE_STEP,
         f"rm -f build/CMakeCache.txt && cmake -B build {CPP_COMPILERS} > /dev/null",
         cwd=runner.repo_root / "cpp",
-    )
-    # The reply-place gate reads the C++ binding with the flags of the compile
-    # database this configure writes, so it runs right after it.
-    runner.step(
-        "check-limits-parity",
-        [runner.python, "-m", "tools.check_limits_parity"],
-        cwd=runner.repo_root,
-        lane="cpp",
-        needs=(CPP_CONFIGURE_STEP,),
     )
     runner.step(
         CPP_BUILD_STEP,
@@ -491,15 +492,6 @@ def _run_binding_tests(runner: Runner) -> None:
         cwd=runner.repo_root / "python",
         lane="cpp",
         needs=(BUILD_STEP, CPP_BUILD_STEP),
-    )
-    # The reply-place gate's tests that read the compile database the cpp
-    # lane's configure writes, in the cpp lane after it.
-    runner.step(
-        "pytest (C++ compile database)",
-        [runner.python, "-m", "pytest", *CPP_DATABASE_TESTS, "--hypothesis-profile=ci"],
-        cwd=runner.repo_root / "python",
-        lane="cpp",
-        needs=(CPP_CONFIGURE_STEP,),
     )
     # The consumer gates: the installed C++ package and the bundle validator's
     # consumers, each built as a user would, in its binding's lane.
@@ -702,45 +694,8 @@ def _run_lints(runner: Runner) -> None:
     )
     runner.step("cmake-lint", cmake_lint_cmd)
 
-    # clang-tidy (AGENTS.md § lint gates, mandatory): lint every C++ TU the
-    # binding compiles, via run-clang-tidy driven by compile_commands.json.
-    # The compile database is the single source of truth for coverage, so no
-    # subdirectory (e.g. src/detail/) can be silently dropped the way the old
-    # hand-maintained `src/*.cpp` glob dropped it.  The three path regexes
-    # scope the run to our own sources, leaving out third-party `_deps`; the
-    # tests carry their own configuration, which inherits cpp/.clang-tidy and
-    # disables only what Catch2's macros generate, and the benchmarks pass the
-    # root configuration with nothing disabled on their account.
-    # The database is the lint tree's, configured and never built, in a lane
-    # of its own: clang-tidy needs the compile commands and the fetched
-    # dependencies' headers, both there once the configure ends, and not the
-    # objects, so the gate need not wait for the test build: behind it on the
-    # runner, clang-tidy started 242 s into the sweep and its lane ended last.
-    # Each of the two trees loses its cache before the one configure line, so an
-    # option a configure run by hand gave it, or an environment its first
-    # configure read, does not outlast the sweep; the objects stay, so the test
-    # build recompiles only what the flags change.  The configure is a step of
-    # its own, which clang-tidy and every check reading the database need, so
-    # a finding of clang-tidy's stops none of them.
-    # python/tests/test_ci_step_commands.py holds these steps whole, so the
-    # database clang-tidy reads is the one the test build compiles from.
-    # run-clang-tidy alone starts one job per CPU of the machine, whatever
-    # CPUs the sweep was given, so it is told the step budget iwyu takes.
-    runner.step(
-        LINT_CONFIGURE_STEP,
-        f"rm -f {CPP_LINT_TREE}/CMakeCache.txt"
-        + f" && cmake -B {CPP_LINT_TREE} {CPP_COMPILERS} > /dev/null",
-        cwd=runner.repo_root / "cpp",
-        lane=CPP_LINT_LANE,
-    )
-    runner.step(
-        "clang-tidy",
-        f"run-clang-tidy-23 -j {cpu_budget()} -quiet -p {CPP_LINT_TREE}"
-        + " cpp/src/ cpp/tests/ cpp/benchmarks/",
-        cwd=runner.repo_root / "cpp",
-        lane=CPP_LINT_LANE,
-        needs=(LINT_CONFIGURE_STEP,),
-    )
+    # clang-tidy and the other gates reading a compile database of the binding.
+    register_database_steps(runner)
     # The coverage record (docs/COVERAGE_BENCH.yaml) held to its shape without
     # running a suite: its scope paths exist, its recorded figures are over
     # the floors, and the Rust tool it pins is the one the workflow installs.
@@ -749,50 +704,6 @@ def _run_lints(runner: Runner) -> None:
         [runner.python, "-m", "tools.check_coverage_setup"],
         cwd=runner.repo_root,
         lane="misc",
-    )
-    # The coverage guard: every source clang-tidy is pointed at, the fuzz
-    # targets aside, must appear in the compile DB, so a source someone forgets
-    # to wire into a CMake target fails CI rather than being silently unbuilt
-    # and unlinted (run-clang-tidy only lints compiled TUs), and must compile at
-    # the project's standard, so a target linking neither the library nor a
-    # dependency carrying it cannot fall back to the compiler's default.
-    # The guard reads the database clang-tidy reads, so it runs in that lane,
-    # needing the configure; from the repository root its cwd would infer
-    # "misc" and it could run before the tree is configured.
-    runner.step(
-        "check-clang-tidy-coverage",
-        [runner.python, "-m", "tools.check_clang_tidy_coverage"],
-        cwd=runner.repo_root,
-        lane=CPP_LINT_LANE,
-        needs=(LINT_CONFIGURE_STEP,),
-    )
-    # The rules matched on the C++ AST, in one parse of each unit: the
-    # type-deduction ratchet (AGENTS/cpp.md cat 34, every declaration whose
-    # initializer already fixes its type is written auto or is a row in
-    # docs/CPP_RESTATED_TYPES.yaml) and the checked reads (cat 24, the library
-    # reads no state a check has ruled out but in its checked form).  They match
-    # through clang-query, which comes with clang-tidy, over the same compile
-    # database, so they belong in clang-tidy's lane rather than in the misc
-    # lane: from the repository root they could run before the tree is
-    # configured.
-    runner.step(
-        "check-cpp-ast",
-        [runner.python, "-m", "tools.check_cpp_ast"],
-        cwd=runner.repo_root,
-        lane=CPP_LINT_LANE,
-        needs=(LINT_CONFIGURE_STEP,),
-    )
-    # The locals that compile as const and are not (AGENTS/cpp.md cat 5), where
-    # misc-const-correctness passes over them: each one clang-query lists is
-    # declared const in an overlaid copy and syntax-checked against the same
-    # database, so it runs in clang-tidy's lane; it compiles, so it is told the
-    # step budget clang-tidy takes.
-    runner.step(
-        "check-cpp-const-locals",
-        [runner.python, "-m", "tools.check_cpp_const_locals", "--jobs", str(cpu_budget())],
-        cwd=runner.repo_root,
-        lane=CPP_LINT_LANE,
-        needs=(LINT_CONFIGURE_STEP,),
     )
 
     # Rust lints: rustfmt (check) + clippy (deny warnings) + rustdoc (deny

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from tools import check_cpp_checked_reads, check_cpp_restated_types
 from tools._clang_query import Query, query_tree
+from tools._cpp_trees import LINT_TREE
 from tools._progress import reporting
 
 from aletheia.common_types import ExitStatus, Prose
@@ -60,7 +61,7 @@ def verdict(repo: Path, outputs: list[QueryOutput], rules: tuple[AstRule, ...]) 
 def main() -> ExitStatus:
     """Parse every unit once and judge it by every rule; 0 when all are clean, 1 otherwise."""
     argparse.ArgumentParser(description=__doc__).parse_args()  # no options; --help only
-    queried = query_tree(QUERY)
+    queried = query_tree(LINT_TREE, QUERY)
     if queried is None:
         return ExitStatus(1)
     return verdict(queried.repo, queried.outputs, RULES)

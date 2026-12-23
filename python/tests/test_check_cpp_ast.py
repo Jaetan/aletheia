@@ -23,8 +23,9 @@ from typing import NamedTuple, NewType
 import pytest
 
 from tools import _clang_query as clang_query
-from tools._clang_query import COMPILE_DB, QueryOutput, UnitPath, query_unit, translation_units
+from tools._clang_query import QueryOutput, UnitPath, query_unit, translation_units
 from tools._common import RelPath
+from tools._cpp_trees import LINT_TREE, compile_database
 from tools._ratchet import CanonicalText
 from tools.check_cpp_ast import QUERY, AstRule, main, verdict
 from tools.check_cpp_checked_reads import RULES, BindName, LineNumber, Read, reads_in
@@ -171,11 +172,12 @@ def _query_tree(root: Path) -> Fixture:
         }
         for unit in units
     ]
-    (root / COMPILE_DB).parent.mkdir(parents=True)
-    _ = (root / COMPILE_DB).write_text(json.dumps(commands), encoding="utf-8")
+    database = root / compile_database(LINT_TREE)
+    database.parent.mkdir(parents=True)
+    _ = database.write_text(json.dumps(commands), encoding="utf-8")
     script = root / "gate.query"
     _ = script.write_text(QUERY, encoding="utf-8")
-    library, test = (query_unit(root, script, unit) for unit in units)
+    library, test = (query_unit(root, LINT_TREE, script, unit) for unit in units)
     return Fixture(root, library, test)
 
 
@@ -263,10 +265,10 @@ def test_every_rule_judges_and_any_refusal_fails(
 
 
 def test_a_tree_with_no_database_fails(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A tree the configure has not run in is a gate that cannot run, never a clean one."""
+    """A lint tree the configure has not run in is a gate that cannot run, never a clean one."""
     printed: list[Prose] = []
     monkeypatch.setattr(clang_query, "emit", printed.append)
     monkeypatch.setattr(clang_query, "git_toplevel", lambda: tmp_path)
     monkeypatch.setattr("sys.argv", ["check_cpp_ast"])
     assert main() == ExitStatus(1)
-    assert printed == [translation_units(tmp_path)]
+    assert printed == [translation_units(tmp_path, LINT_TREE)]

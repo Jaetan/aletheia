@@ -1,6 +1,8 @@
 # Build artifacts
 build/
 build-tidy/
+build-locals/
+build-database/
 build-asan/
 build-ubsan/
 build-tsan/

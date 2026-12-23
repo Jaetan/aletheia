@@ -92,26 +92,27 @@ def test_a_library_that_loads_is_the_path_the_gate_reads_with(
 def test_a_missing_compile_database_ends_the_gate_with_exit_2_naming_its_path(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[Prose], tmp_path: Path
 ) -> None:
-    """With cpp/build not configured, the gate has no flags to read the C++ binding with."""
-    missing = tmp_path / "cpp" / "build" / "compile_commands.json"
+    """With its tree not configured, the gate has no flags to read the C++ binding with."""
+    missing = tmp_path / "cpp" / "build-database" / "compile_commands.json"
     monkeypatch.setattr(_reply_places_cpp_tree, "COMPILE_COMMANDS", missing)
     with pytest.raises(SystemExit) as exited:
         _ = compile_commands()
     assert exited.value.code == 2
     assert capsys.readouterr().err == (
-        f"check-limits-parity: {missing} is missing; configure cpp/build, which writes it\n"
+        f"check-limits-parity: {missing} is missing;"
+        + " configure cpp/build-database, which writes it\n"
     )
 
 
 def test_a_compile_database_present_is_the_one_the_gate_reads_flags_from(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The database the configure of cpp/build writes is returned once it is there."""
+    """The database the configure of the gate's tree writes is returned once it is there."""
     database = tmp_path / "compile_commands.json"
     _ = database.write_text("[]\n", encoding="utf-8")
     monkeypatch.setattr(_reply_places_cpp_tree, "COMPILE_COMMANDS", database)
     assert compile_commands() == database
-    assert REPO_ROOT / "cpp" / "build" / "compile_commands.json" == COMPILE_COMMANDS
+    assert REPO_ROOT / "cpp" / "build-database" / "compile_commands.json" == COMPILE_COMMANDS
 
 
 def test_every_job_running_the_sweep_installs_the_package_holding_libclang() -> None:

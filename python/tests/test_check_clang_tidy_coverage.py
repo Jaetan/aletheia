@@ -29,7 +29,8 @@ import pytest
 from _executors import DrivenExecutor, Order
 
 from tools._clang_query import CommandLine, CompileArg, UnitPath
-from tools._common import CPP_LINT_TREE, RelPath
+from tools._common import RelPath
+from tools._cpp_trees import LINT_TREE, compile_database
 from tools.check_clang_tidy_coverage import (
     CXX,
     Answer,
@@ -282,7 +283,7 @@ def _make_repo(
     at the standard.
     """
     repo = tmp_path / "repo"
-    tree = repo / "cpp" / CPP_LINT_TREE
+    tree = repo / "cpp" / LINT_TREE
     (repo / "cpp" / "src" / "detail").mkdir(parents=True)
     tree.mkdir(parents=True)
     _ = (repo / A_CPP).write_text("int a;\n", encoding="utf-8")
@@ -325,7 +326,7 @@ def test_main_reads_a_relative_file_from_its_directory(
         {"directory": str(repo / "cpp"), "file": name, "command": f"{COMPILER} {STANDARD}"}
         for name in ("src/a.cpp", "src/detail/b.cpp")
     ]
-    db_path = repo / "cpp" / CPP_LINT_TREE / "compile_commands.json"
+    db_path = repo / compile_database(LINT_TREE)
     _ = db_path.write_text(json.dumps(db), encoding="utf-8")
     monkeypatch.setattr("sys.argv", ["check_clang_tidy_coverage"])
     assert _main_with_stand_ins(repo) == 0
@@ -335,7 +336,7 @@ def test_main_holds_only_the_gated_sources_to_the_standard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """End-to-end: a fetched dependency's unit, at another standard, passes."""
-    vendored = RelPath(f"cpp/{CPP_LINT_TREE}/_deps/x-src/x.cpp")
+    vendored = RelPath(f"cpp/{LINT_TREE}/_deps/x-src/x.cpp")
     repo = _make_repo(
         tmp_path, [A_CPP, B_CPP, vendored], {vendored: CommandLine(f"{COMPILER} {OLDER}")}
     )

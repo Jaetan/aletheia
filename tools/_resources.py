@@ -1,20 +1,18 @@
 # SPDX-FileCopyrightText: 2025 Nicolas Pelletier
 # SPDX-License-Identifier: BSD-2-Clause
-"""Shared CPU / memory budget detection for the gate tooling.
+"""Shared CPU budget detection for the gate tooling.
 
-One place decides "how many threads / how much memory may a gate step use",
-so the answer is consistent across ``run_ci`` and the warm-Agda / IWYU lanes
-(no more hand-picked ``-N8`` / ``-N4`` that oversubscribe a small CI runner).
+One place decides "how many threads may a gate step use", so the answer is
+consistent across ``run_ci`` and the warm-Agda / IWYU lanes (no more
+hand-picked ``-N8`` / ``-N4`` that oversubscribe a small CI runner).
 
-The budgets are **CI-aware** and **WSL2-safe**:
+The budget is **CI-aware** and **WSL2-safe**:
 
-* Under a CI runner (``CI`` / ``GITHUB_ACTIONS`` set) use the runner's full
-  resources — the VM *is* the allocation, and there is no interactive host to
+* Under a CI runner (``CI`` / ``GITHUB_ACTIONS`` set) use every core of the
+  runner: the VM *is* the allocation, and there is no interactive host to
   protect.
-* Locally, reserve headroom: a couple of cores so the host stays responsive
-  (sustained 100 %-all-cores can freeze WSL2), and a memory ceiling well under
-  the host RAM so WSL2 never balloons into the OOM crash-and-restart that kills
-  the session.
+* Locally, reserve a couple of cores so the host stays responsive (sustained
+  100 %-all-cores can freeze WSL2).
 
 The CPU count and the list a pinned run takes read the CPUs the process was
 given rather than the machine's, so a run narrowed by ``taskset`` or a cgroup
@@ -24,7 +22,6 @@ cpuset stays inside them.
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from typing import NewType
 
 # A logical CPU as the kernel numbers it: what an affinity holds.
@@ -37,17 +34,11 @@ BuildJobs = NewType("BuildJobs", int)
 # Cores held back locally so the WSL2 host stays interactive (the
 # all-cores-100 % freeze hazard).  CI runners need no reserve.
 _LOCAL_CORE_RESERVE = 2
-# Local memory ceiling (MiB).  The WSL2 effective budget is well under the
-# host's physical RAM; staying beneath it avoids the OOM crash-restart.
-_LOCAL_MEM_CAP_MB = 30 * 1024
 # Compiles in flight at once in one build of the C++ binding.  One compile held
 # at most 670 MiB when measured over the test tree and both sanitizers' trees,
 # and 492 MB under the mutation plugin, so eight stay under 6 GiB, and two such
 # builds, as many as a parallel sweep holds at once, under 12.
 CPP_BUILD_JOBS_CAP = BuildJobs(8)
-# Fallback when ``/proc/meminfo`` is unreadable (non-Linux, sandbox): assume a
-# small machine rather than risk overcommitting.
-_MEM_FALLBACK_MB = 4096
 
 
 def is_ci() -> bool:
@@ -97,29 +88,3 @@ def cpp_build_jobs() -> BuildJobs:
     starts every compile that is ready when it is told ``--parallel`` alone.
     """
     return BuildJobs(min(detect_cpus(), CPP_BUILD_JOBS_CAP))
-
-
-def _mem_available_mb() -> int | None:
-    """Return ``MemAvailable`` from ``/proc/meminfo`` in MiB, or ``None``."""
-    try:
-        with Path("/proc/meminfo").open(encoding="ascii") as meminfo:
-            for line in meminfo:
-                if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) // 1024  # kB -> MiB
-    except OSError, ValueError, IndexError:
-        return None
-    return None
-
-
-def mem_budget_mb() -> int:
-    """Return the memory budget (MiB) for scheduling concurrent gate steps.
-
-    The runner's available memory under CI; locally capped to the WSL2-safe
-    ceiling so concurrent heavy steps cannot sum past it into an OOM crash.
-    """
-    available = _mem_available_mb()
-    if available is None:
-        return _MEM_FALLBACK_MB
-    if is_ci():
-        return available
-    return min(available, _LOCAL_MEM_CAP_MB)

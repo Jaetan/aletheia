@@ -265,7 +265,8 @@ host that has it.
 
 **Reproducible build lane (`--repro`)** — no extra tools (the gate builds
 over what the tree holds, then twice from clean, and requires the three
-libraries' sha256 to be one).
+libraries' sha256 to be one).  Its clean builds delete the `.so`, so the sweep
+runs it alone after every lane.
 
 **Stability bench lane (`--stability`)** — needs Python `psutil` (already
 in the project's `[dev]` extras) for the Python harness; Go and C++

@@ -86,28 +86,21 @@ type ExecutorFactory = Callable[[WorkerCount], Executor]
 # The compilers every C++ tree of the sweep is configured with: clang-23, the
 # supported toolchain, pinned rather than left to whatever cc resolves to.
 CPP_COMPILERS = "-DCMAKE_C_COMPILER=clang-23 -DCMAKE_CXX_COMPILER=clang++-23"
-# The C++ tree the compile-database gates read, clang-tidy among them, under
-# cpp/: configured with the binding's compiler and never built, so those gates
-# start when its configure ends rather than after the test build in cpp/build.
-CPP_LINT_TREE = "build-tidy"
-# The lane of the gates that read that tree's compile database: its configure
-# first, then clang-tidy and the checks that read it, then the gate on what the
-# toolchain's clang-tidy does, which reads none.
-CPP_LINT_LANE = "cpp-lint"
 # The sweep's steps whose output steps registered in more than one module read:
 # the build, which writes the library and the generated code, the configure of
 # the C++ test tree, which fetches the C++ dependencies' sources, the build of
 # that tree, and the build of each crate's tests, which fetches the crates they
 # resolve.
 BUILD_STEP = GateName("build")
+REPRODUCIBLE_BUILD_STEP = GateName("check-reproducible-build")
 CPP_CONFIGURE_STEP = GateName("cpp configure")
 CPP_BUILD_STEP = GateName("cpp build")
 CARGO_TEST_BUILD_STEP = GateName("cargo build (tests)")
 EXCEL_CARGO_TEST_BUILD_STEP = GateName("cargo build (tests, excel crate)")
-# The tests that read the C++ test tree's compile database, which the cpp
-# lane's configure writes as cpp/build/compile_commands.json: the reply-place
-# gate's C++ reader, and the gate run whole by the Go and Rust readers' tests.
-# run_ci runs them in the cpp lane once that configure has run.
+# The tests that read a compile database of the C++ binding, the one the
+# cpp-database lane's configure writes: the reply-place gate's C++ reader, and
+# the gate run whole by the Go and Rust readers' tests.  run_ci runs them in
+# that lane.
 CPP_DATABASE_TESTS = (
     "tests/test_check_limits_parity_reply_cpp_calls.py",
     "tests/test_check_limits_parity_reply_cpp_reads.py",
@@ -119,8 +112,8 @@ CPP_DATABASE_TESTS = (
 )
 # What every run of the whole Python suite passes pytest, from python/: the
 # cross-CLI parity harness and the tests reading the C++ compile database are
-# left out, since run_ci runs them in the cpp lane once what they need is
-# built, and the property tests draw the ``ci`` hypothesis profile that
+# left out, since run_ci runs each in the C++ lane that makes what it needs,
+# and the property tests draw the ``ci`` hypothesis profile that
 # python/tests/_hypothesis_profiles.py registers.
 PYTEST_SUITE_ARGS = (
     "tests/",

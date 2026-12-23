@@ -35,20 +35,27 @@ from tools._ci_steps import (
     GO_BUILD_NO_CGO,
     GO_EXCEL_MODULE,
     GO_TEST_NO_CGO,
+    PYTHON_MODES_LANE,
     in_every_go_module,
     register_all_steps,
 )
 from tools._common import (
-    CPP_CONFIGURE_STEP,
     CPP_DATABASE_TESTS,
-    CPP_LINT_LANE,
-    CPP_LINT_TREE,
     GateName,
     RelPath,
     find_executable,
     git_clean_env,
     git_ls_files,
     run_capture,
+)
+from tools._cpp_trees import (
+    DATABASE_LANE,
+    DATABASE_TREE,
+    LINT_LANE,
+    LINT_TREE,
+    LOCALS_LANE,
+    LOCALS_TREE,
+    CppTree,
 )
 from tools._markdown import code_blocks
 from tools._resources import cpp_build_jobs, cpu_budget
@@ -234,12 +241,14 @@ def test_every_module_builds_outside_the_workspace(tmp_path: Path) -> None:
 # this machine lacks is installed is outside what the test reads.
 _EVERY_LANE = OptInLanes(repro=True, stability=True, mutation=True, coverage=True)
 
-# The C++ trees the test build and the clang-tidy gate configure, under cpp/.
-_TEST_BUILD, _LINT_TREE = RelPath("build"), RelPath(CPP_LINT_TREE)
+# The C++ trees the test build and the gates reading a compile database
+# configure, under cpp/.
+_TEST_BUILD = CppTree("build")
+_CPP_TREES = (_TEST_BUILD, LINT_TREE, LOCALS_TREE, DATABASE_TREE)
 
 
 class HeldStep(NamedTuple):
-    """A step allowed to name either tree, held whole: its command, its directory and its lane."""
+    """A step allowed to name one of the trees, held whole: command, directory and lane."""
 
     command: ShellLine | list[CommandWord]
     cwd: Path
@@ -247,23 +256,23 @@ class HeldStep(NamedTuple):
 
 
 def _held_steps(repo: Path) -> dict[GateName, HeldStep]:
-    """Return the steps allowed to name either tree, each held whole.
+    """Return the steps allowed to name one of the trees, each held whole.
 
-    The two that configure the trees delete the tree's cache, then run one
-    configure line, the same for both but for the tree; each step after them
-    does one thing with its tree.  A step that comes to need either tree is added here,
+    Each that configures a tree deletes its cache, then runs one configure
+    line, the same for all but for the tree; each step after them does one
+    thing with its tree.  A step that comes to need one of the trees is added here,
     whole, not let through the rule: every later change to it then fails the
     test first, so the rule relaxes one reviewed command at a time.  What a held
     step's own text does to a tree is read by that review, not by the test.
     """
 
-    def configured(tree: RelPath) -> ShellLine:
+    def configured(tree: CppTree) -> ShellLine:
         return ShellLine(
             f"rm -f {tree}/CMakeCache.txt && cmake -B {tree} {CPP_COMPILERS} > /dev/null"
         )
 
     lib = shlex.quote(str(repo / "build" / "libaletheia-ffi.so"))
-    cpp, lint = LaneName("cpp"), LaneName(CPP_LINT_LANE)
+    cpp = LaneName("cpp")
     return {
         GateName("cpp configure"): HeldStep(configured(_TEST_BUILD), repo / "cpp", cpp),
         GateName("cpp build"): HeldStep(
@@ -274,14 +283,20 @@ def _held_steps(repo: Path) -> dict[GateName, HeldStep]:
         GateName("ctest"): HeldStep(
             ShellLine(f"ALETHEIA_LIB={lib} ctest --test-dir {_TEST_BUILD}"), repo / "cpp", cpp
         ),
-        GateName("clang-tidy configure"): HeldStep(configured(_LINT_TREE), repo / "cpp", lint),
+        GateName("clang-tidy configure"): HeldStep(configured(LINT_TREE), repo / "cpp", LINT_LANE),
         GateName("clang-tidy"): HeldStep(
             ShellLine(
-                f"run-clang-tidy-23 -j {cpu_budget()} -quiet -p {_LINT_TREE}"
+                f"run-clang-tidy-23 -j {cpu_budget()} -quiet -p {LINT_TREE}"
                 + " cpp/src/ cpp/tests/ cpp/benchmarks/"
             ),
             repo / "cpp",
-            lint,
+            LINT_LANE,
+        ),
+        GateName("cpp-locals configure"): HeldStep(
+            configured(LOCALS_TREE), repo / "cpp", LOCALS_LANE
+        ),
+        GateName("cpp-database configure"): HeldStep(
+            configured(DATABASE_TREE), repo / "cpp", DATABASE_LANE
         ),
     }
 
@@ -318,25 +333,25 @@ def _reaches(step: Step, tree: Path) -> bool:
     return False
 
 
-def test_the_lint_tree_is_configured_as_the_test_build_is(tmp_path: Path) -> None:
-    """The clang-tidy gate's tree and the test build's are configured by one line, the tree aside.
+def test_each_database_tree_is_configured_as_the_test_build_is(tmp_path: Path) -> None:
+    """Every tree a gate reads and the test build's are configured by one line, the tree aside.
 
-    The gate reads cpp/build-tidy's compile database, configured and never
+    Each gate reads the compile database of its lane's tree, configured and never
     built, so that it need not wait for the test build, and that database names
-    what the test build compiles only while the two trees are configured alike.
-    The two steps that configure them are held whole, as text, so an option
+    what the test build compiles only while the trees are configured alike.
+    The steps that configure them are held whole, as text, so an option
     given one tree alone, another compiler for one, or a further command on
-    either tree fails, and so does a rewording the shell would run alike; and
-    no other step, in any lane, runs inside either tree or names a path into it
-    as ``_reaches`` reads its command.  A step that comes to need either tree
+    one of them fails, and so does a rewording the shell would run alike; and
+    no other step, in any lane, runs inside one of them or names a path into it
+    as ``_reaches`` reads its command.  A step that comes to need one of them
     joins the held steps, whole.
     """
     (tmp_path / ".github" / "workflows").mkdir(parents=True)
     steps = _registered_steps(tmp_path, lanes=_EVERY_LANE)
     held = _held_steps(tmp_path)
-    assert _TEST_BUILD != _LINT_TREE
+    assert len(set(_CPP_TREES)) == len(_CPP_TREES)
     assert set(held) <= {step.name for step in steps}
-    trees = [tmp_path / "cpp" / _TEST_BUILD, tmp_path / "cpp" / _LINT_TREE]
+    trees = [tmp_path / "cpp" / tree for tree in _CPP_TREES]
     for step in steps:
         whole = held.get(GateName(step.name))
         if whole is not None:
@@ -359,7 +374,7 @@ def test_the_coverage_guard_runs_after_clang_tidy_in_its_lane(tmp_path: Path) ->
         names.index(name) for name in ("clang-tidy configure", "check-clang-tidy-coverage")
     )
     assert configure < guard, names
-    assert steps[configure].lane == steps[guard].lane == CPP_LINT_LANE
+    assert steps[configure].lane == steps[guard].lane == LINT_LANE
 
 
 # What each step needs, read from what it reads: the library and the generated
@@ -383,16 +398,16 @@ _NEEDS: dict[GateName, tuple[GateName, ...]] = {
         "cpp build": ("cpp configure",),
         "ctest": ("build", "cpp build"),
         "pytest (cli parity)": ("build", "cpp build"),
-        "pytest (C++ compile database)": ("cpp configure",),
+        "pytest (C++ compile database)": ("cpp-database configure",),
         "check-cpp-installed-consumer": ("cpp configure",),
         "check-json-cleanup-abort": ("cpp configure",),
-        "check-limits-parity": ("cpp configure",),
+        "check-limits-parity": ("cpp-database configure",),
         "cargo test": ("build", "cargo build (tests)"),
         "cargo test (excel crate)": ("build", "cargo build (tests, excel crate)"),
         "clang-tidy": ("clang-tidy configure",),
         "check-clang-tidy-coverage": ("clang-tidy configure",),
         "check-cpp-ast": ("clang-tidy configure",),
-        "check-cpp-const-locals": ("clang-tidy configure",),
+        "check-cpp-const-locals": ("cpp-locals configure",),
         "check-install-freshness": ("build",),
         "ubsan ctest": ("build",),
         "asan ctest": ("build",),
@@ -447,45 +462,49 @@ def test_every_need_is_answered_where_the_step_runs(tmp_path: Path) -> None:
     assert not unmet_needs([fast], frozenset())
 
 
-def test_the_reply_place_gate_runs_in_the_cpp_lane_after_its_configure_step(
+def test_the_reply_place_gate_and_its_tests_run_in_the_lane_of_their_database(
     tmp_path: Path,
 ) -> None:
-    """The reply-place gate reads the C++ test tree's compile database, which that step writes.
+    """The reply-place gate and its tests follow the configure writing the database they read.
 
-    So its module runs from the root as one step of the C++ lane, right after
-    the lane's configure step, and the Agda gates step, which nothing
-    configures the tree before, leaves it out.
+    So its module runs from the root as one step, and the Agda gates step,
+    which nothing configures the tree before, leaves it out.  A Python lane runs
+    beside that lane or on a runner that never makes the database, so every run
+    of the whole suite leaves the tests out.
     """
     steps = _registered_steps(tmp_path)
     gate = GateName("check-limits-parity")
-    assert [(step.lane, list(step.cmd), step.cwd) for step in steps if step.name == gate] == [
-        ("cpp", [sys.executable, "-m", "tools.check_limits_parity"], tmp_path)
+    lane = [step for step in steps if step.lane == DATABASE_LANE]
+    assert [step.name for step in lane] == [
+        "cpp-database configure",
+        gate,
+        "pytest (C++ compile database)",
     ]
-    cpp = [GateName(step.name) for step in steps if step.lane == "cpp"]
-    assert cpp.index(gate) == cpp.index(CPP_CONFIGURE_STEP) + 1
+    _configure, held, tests = lane
+    assert (list(held.cmd), held.cwd) == (
+        [sys.executable, "-m", "tools.check_limits_parity"],
+        tmp_path,
+    )
     (agda,) = (step for step in steps if step.name == AGDA_GATES_STEP)
     assert gate not in agda.cmd
-
-
-def test_the_tests_reading_the_compile_database_run_in_the_cpp_lane_alone(tmp_path: Path) -> None:
-    """The tests reading the C++ compile database run as one cpp-lane step after its configure.
-
-    The configure writes the database, and a python lane runs beside it or on
-    a runner that never makes it, so every run of the whole suite leaves them out.
-    """
-    steps = _registered_steps(tmp_path)
-    step = GateName("pytest (C++ compile database)")
-    (held,) = (found for found in steps if found.name == step)
-    assert held.lane == "cpp"
-    assert set(CPP_DATABASE_TESTS) <= set(map(str, held.cmd))
-    cpp = [GateName(found.name) for found in steps if found.lane == "cpp"]
-    assert cpp.index(CPP_CONFIGURE_STEP) < cpp.index(step)
+    assert set(CPP_DATABASE_TESTS) <= set(map(str, tests.cmd))
     suites = [found for found in steps if {"pytest", "tests/"} <= set(map(str, found.cmd))]
     assert suites
     for suite in suites:
         words = set(map(str, suite.cmd))
         assert {f"--ignore={test}" for test in CPP_DATABASE_TESTS} <= words, suite.name
     assert all((_REPO / "python" / test).is_file() for test in CPP_DATABASE_TESTS)
+
+
+def test_the_suite_s_other_modes_run_in_a_lane_of_their_own(tmp_path: Path) -> None:
+    """The dev-mode and random-order runs share a lane beside the one of the deterministic run.
+
+    Each runs the whole suite, so in one lane the three run one after another.
+    """
+    steps = _registered_steps(tmp_path)
+    modes = [step.name for step in steps if step.lane == PYTHON_MODES_LANE]
+    assert modes == ["pytest -X dev", "pytest --random-order"]
+    assert [step.lane for step in steps if step.name == "pytest"] == ["python"]
 
 
 # The doc-example command AGENTS/python.md prints, its continuation lines
