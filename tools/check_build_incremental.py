@@ -27,9 +27,12 @@ properties:
    names are no files in the tree, so each moving must still reach what it
    compiles: with a stand-in first on the search path that reports another
    ``--version`` and passes every other call to the real compiler, a build
-   must relink the ``.so``, and for the C compiler rebuild a stand-in kernel
-   too.  A build on the real compiler follows each move that passes, so a passing
-   gate ends on it.
+   must run the library's rule again.  The C compiler's stand-in also marks each
+   object it makes of the shim's C, and the marks must reach the ``.so``, and a
+   stand-in kernel be rebuilt.  It moves twice at one path, as a package upgrade
+   moves it: a new path alone makes cabal build again, another program at a path
+   it knows does not.  A build on the real compiler follows each compiler's
+   moves, so a passing gate ends on it.
 4. **A stale sibling build is never copied** — cabal keeps a build per
    compiler and per optimization level beside the current one, so the edits of
    property 1 are built with a sibling present (another optimization level's
@@ -123,6 +126,21 @@ _FLOCK = "hhqqi"
 
 # The SHA-256 of a library's bytes, as hex.
 LibraryDigest = NewType("LibraryDigest", str)
+
+# The release a moved compiler's stand-in reports: the run's marker, so a library
+# a killed run left names that run, as it does for the source probes.
+MovedRelease = NewType("MovedRelease", str)
+_FIRST_RELEASE = MovedRelease(f"{MARKER_PREFIX}MOVED_{_RUN_ID}")
+_SECOND_RELEASE = MovedRelease(f"{MARKER_PREFIX}MOVEDAGAIN_{_RUN_ID}")
+# Lines of a stand-in's script that run before it passes the call on.
+ScriptLines = NewType("ScriptLines", str)
+# What a moved C compiler's stand-in leaves in an object, as the library carries it.
+ObjectMark = NewType("ObjectMark", bytes)
+# The library's C sources, spelled as the shim's cabal file and so GHC spell them.
+_C_SOURCES = tuple(
+    source.relative_to(REPO_ROOT / "haskell-shim")
+    for source in sorted((REPO_ROOT / "haskell-shim" / "cbits").glob("*.c"))
+)
 
 
 class RunMarker(NamedTuple):
@@ -452,23 +470,54 @@ def _check_incremental() -> bool:
     return True
 
 
-def _write_moved(compiler: CommandWord, folder: Path) -> None:
-    """Write into ``folder`` a stand-in for ``compiler`` reporting another ``--version``.
+def _write_moved(
+    compiler: CommandWord, folder: Path, release: MovedRelease, first: ScriptLines
+) -> None:
+    """Write into ``folder`` a stand-in for ``compiler`` whose ``--version`` names ``release``.
 
-    Every other call passes to the real compiler.
+    Every other call runs the lines ``first`` and passes to the real compiler.
     """
     real = shlex.quote(find_executable(compiler))
     script = folder / compiler
     _ = script.write_text(
         "#!/usr/bin/env bash\n"
         + 'if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then\n'
-        + f'  printf "%s (moved by the build-incremental gate)\\n" "$({real} --version)"\n'
+        + f'  printf "%s ({release})\\n" "$({real} --version)"\n'
         + "  exit 0\n"
         + "fi\n"
+        + first
         + f'exec {real} "$@"\n',
         encoding="utf-8",
     )
     script.chmod(0o755)
+
+
+def _object_mark(release: MovedRelease, source: Path) -> ObjectMark:
+    """Return the mark the object ``release`` made of ``source`` carries into the library."""
+    return ObjectMark(f"{release} {source}".encode())
+
+
+def _write_moved_c_compiler(compiler: CommandWord, folder: Path, release: MovedRelease) -> None:
+    """Write a moved C compiler's stand-in, which marks each object it makes of the shim's C.
+
+    GHC hands the C compiler its words in a response file, one quoted word a line.  In a call
+    whose file names one of the shim's C sources the stand-in includes a header first, whose
+    identification string names the release and the source, and the link carries it into the
+    library.
+    """
+    header = folder / "mark.h"
+    _ = header.write_text(
+        f'__asm__(".ident \\"{release} " SOURCE_OF_THE_MARK "\\"");\n', encoding="utf-8"
+    )
+    real = shlex.quote(find_executable(compiler))
+    lines = ScriptLines(
+        'for word in "$@"; do\n'
+        + '  [[ "$word" == @* ]] || continue\n'
+        + '  source=$(grep \'^"cbits/\' "${word#@}") || continue\n'
+        + f'  exec {real} "$@" "-DSOURCE_OF_THE_MARK=$source" -include {shlex.quote(str(header))}\n'
+        + "done\n"
+    )
+    _write_moved(compiler, folder, release, lines)
 
 
 def library_digest(path: Path) -> LibraryDigest:
@@ -488,25 +537,45 @@ def _check_same_library(baseline: LibraryDigest) -> bool:
     return True
 
 
-def _check_compiler_moves() -> bool:
-    """Move each compiler the shim's project names; True iff each move rebuilds what it compiles."""
-    for compiler, builds_stand_ins in ((shim_ghc(), False), (shim_c_compiler(), True)):
-        with tempfile.TemporaryDirectory() as folder:
-            _write_moved(compiler, Path(folder))
-            so_before = _SO.stat().st_mtime_ns
+def _check_ghc_move() -> bool:
+    """Move the GHC the shim's project names; True iff the library's rule runs again."""
+    compiler = shim_ghc()
+    with tempfile.TemporaryDirectory() as folder:
+        _write_moved(compiler, Path(folder), _FIRST_RELEASE, ScriptLines(""))
+        so_before = _SO.stat().st_mtime_ns
+        _build(path_first=Path(folder))
+        if _SO.stat().st_mtime_ns == so_before:
+            _fail(f"a move of {compiler} did not rebuild the .so (STALE)")
+            return False
+    emit(f"  a move of {compiler} rebuilt the .so ✓")
+    _build()  # back on the compiler the project names
+    return True
+
+
+def _check_c_compiler_moves() -> bool:
+    """Move the C compiler twice at one path; True iff each move rebuilds what it compiles."""
+    compiler = shim_c_compiler()
+    with tempfile.TemporaryDirectory() as folder:
+        for release in (_FIRST_RELEASE, _SECOND_RELEASE):
+            _write_moved_c_compiler(compiler, Path(folder), release)
             stand_in_before = _STAND_IN.stat().st_mtime_ns
             _build(path_first=Path(folder))
-            if _SO.stat().st_mtime_ns == so_before:
-                _fail(f"a move of {compiler} did not rebuild the .so (STALE)")
+            library = _SO.read_bytes()
+            kept = [str(c) for c in _C_SOURCES if _object_mark(release, c) not in library]
+            if kept:
+                _fail(f"a move of {compiler} did not compile {', '.join(kept)} again (STALE)")
                 return False
-            emit(f"  a move of {compiler} rebuilt the .so ✓")
-            if builds_stand_ins and _STAND_IN.stat().st_mtime_ns == stand_in_before:
+            if _STAND_IN.stat().st_mtime_ns == stand_in_before:
                 _fail(f"a move of {compiler} did not rebuild {_rel(_STAND_IN)} (STALE)")
                 return False
-            if builds_stand_ins:
-                emit(f"  a move of {compiler} rebuilt {_STAND_IN.name} ✓")
-        _build()  # back on the compiler the project names
+            emit(f"  a move of {compiler} rebuilt the .so's C and {_STAND_IN.name} ✓")
+    _build()  # back on the compiler the project names
     return True
+
+
+def _check_compiler_moves() -> bool:
+    """Move each compiler the shim's project names; True iff each move rebuilds what it compiles."""
+    return _check_ghc_move() and _check_c_compiler_moves()
 
 
 def properties_hold(

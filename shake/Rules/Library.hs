@@ -114,10 +114,10 @@ readMemAvailableMB = do
                     ]
             pure $ maybe 4096 ((`div` 1024) . read) kb
 
--- | Written by the rule that deletes what the C header feeds, and needed by the
--- library's rule, so the deletion happens before cabal runs.
-shimHeaderStamp :: FilePath
-shimHeaderStamp = "build/shim-header.stamp"
+-- | Written by the rule that deletes what the C header and the C compiler feed,
+-- and needed by the library's rule, so the deletion happens before cabal runs.
+shimCStamp :: FilePath
+shimCStamp = "build/shim-c.stamp"
 
 -- | The stand-in kernels the bindings' tests load in place of the library: one
 -- at an ABI version no binding was written against, one exporting the version
@@ -234,20 +234,26 @@ libraryRules = do
                 putInfo $ "Updated " ++ cabalPath ++ " ("
                         ++ show (length modules) ++ " MAlonzo modules listed)."
 
-    -- What the C header feeds is rebuilt when the header changes.  cabal re-runs
-    -- when `include/aletheia.h` changes, the .cabal listing it among its
-    -- extra-source-files, but it recompiles a C source only when the .c file
-    -- changed and re-runs hsc2hs only when the .hsc did: an edit to the header
-    -- alone would link the old ABI version and the old structure layouts.  So
-    -- when the header's content changes this rule deletes every output built
-    -- from it, the objects of the shim's C sources and the modules hsc2hs
-    -- writes, and cabal builds them again.  The stamp lists what was deleted.
-    shimHeaderStamp %> \out -> do
+    -- What the C header and the C compiler feed is rebuilt when either changes.
+    -- cabal recompiles a C source only when the .c file changed and re-runs
+    -- hsc2hs only when the .hsc did: an edit to the header alone would link the
+    -- old ABI version and the old structure layouts, and a compiler upgraded
+    -- where it stands would leave the objects the one before it made.  So when
+    -- the header's content or the compiler's version changes this rule deletes
+    -- every output built from them, the objects of the shim's C sources and the
+    -- modules hsc2hs writes, and cabal builds them again.  It deletes cabal's
+    -- record of each build too: with the record cabal looks again for an edited
+    -- header, which the .cabal lists among its extra-source-files, and not for
+    -- another program at the compiler's path.  The stamp lists what was deleted.
+    shimCStamp %> \out -> do
         need ["haskell-shim/include/aletheia.h"]
+        cc <- shimCCompiler
+        _ <- askOracle (CompilerVersion cc)
         cSources <- getDirectoryFiles "haskell-shim" ["cbits/*.c", "test/*.c"]
         hscSources <- getDirectoryFiles "haskell-shim/src" ["//*.hsc"]
         let built = [takeFileName c -<.> ext | c <- cSources, ext <- ["o", "dyn_o"]]
                  ++ [h -<.> "hs" | h <- hscSources]
+                 ++ ["cache/build"]
             tree = "haskell-shim/dist-newstyle"
         treeExists <- liftIO $ SysDir.doesDirectoryExist tree
         derived <- if treeExists
@@ -284,7 +290,7 @@ libraryRules = do
         _ <- askOracle (CompilerVersion ghc)
         cc <- shimCCompiler
         _ <- askOracle (CompilerVersion cc)
-        need [ shimHeaderStamp
+        need [ shimCStamp
              , shimProject
              , "haskell-shim/src/AletheiaFFI.hs"
              , "haskell-shim/src/AletheiaFFI/Marshal.hs"
