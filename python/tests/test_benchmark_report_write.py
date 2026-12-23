@@ -19,6 +19,7 @@ refused with status 2 before anything loads a DBC or opens a client.
 from __future__ import annotations
 
 import errno
+import json
 import os
 import platform
 import sys
@@ -365,6 +366,67 @@ def test_a_refused_simplification_report_fails_the_run(
     monkeypatch.setattr(simplification, "bench_formula", _fixed_formula_rate)
     words = [CommandWord("--quick"), *json_flag]
     _refused_run(monkeypatch, "simplification", simplification.main, words, buffering)
+
+
+class _Reported(NamedTuple):
+    """A program that reports in JSON, the flags it is given, and the parameters it states."""
+
+    module: ModuleType
+    main: Callable[[], ExitStatus]
+    words: Prose
+    parameters: _common.ReportParameters
+
+
+_REPORTED: Final = [
+    _Reported(
+        throughput,
+        throughput.main,
+        Prose("--frames 1 --runs 2 --warmup 3 --lane 4"),
+        {
+            "frames": _common.FrameCount(1),
+            "runs": _common.RunCount(2),
+            "warmup": _common.RunCount(3),
+            "lane": _common.LaneNumber(4),
+        },
+    ),
+    _Reported(
+        latency,
+        latency.main,
+        Prose("--ops 1 --warmup 2"),
+        {"ops": _common.OperationCount(1), "warmup": _common.OperationCount(2)},
+    ),
+    _Reported(
+        scaling,
+        scaling.main,
+        Prose("--quick --runs 1"),
+        {"runs": _common.RunCount(1), "quick": True},
+    ),
+    _Reported(simplification, simplification.main, Prose("--quick"), {"quick": True}),
+]
+
+
+@pytest.mark.usefixtures("rts_up")
+@pytest.mark.parametrize(
+    "program", _REPORTED, ids=[each.module.__name__.rpartition(".")[2] for each in _REPORTED]
+)
+def test_a_json_report_states_the_flags_of_its_run(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[Prose], program: _Reported
+) -> None:
+    """Two runs are compared only where their parameters agree, so each flag is under its name."""
+    for module in (throughput, latency, scaling):
+        _on_canonical_dbcs(monkeypatch, module)
+    monkeypatch.setattr(throughput, "_build_benchmarks", _no_benchmarks)
+    monkeypatch.setattr(latency, "run_latency_suite", _no_lanes)
+    monkeypatch.setattr(scaling, "run_streaming_benchmark", _fixed_rate)
+    monkeypatch.setattr(scaling, "_load_cost", _fixed_load)
+    monkeypatch.setattr(simplification, "load_dbc", make_dbc)
+    monkeypatch.setattr(simplification, "bench_formula", _fixed_formula_rate)
+    words = [CommandWord(word) for word in program.words.split()]
+    monkeypatch.setattr(sys, "argv", [CommandWord("program"), *words, CommandWord("--json")])
+    assert program.main() == 0
+    report = json.loads(capsys.readouterr().out)
+    assert isinstance(report, dict)
+    assert report["parameters"] == program.parameters
 
 
 @pytest.mark.usefixtures("rts_up")

@@ -312,12 +312,19 @@ def _run_one_formula(
     }
 
 
+class _Options(argparse.Namespace):
+    """The mode's flags."""
+
+    quick: bool
+    json: bool
+
+
 def _run() -> None:
     """Parse args, sweep every FORMULAS row across trace sizes."""
     parser = argparse.ArgumentParser(description="Simplification stress benchmark")
     parser.add_argument("--quick", action="store_true", help="Fewer frames")
     parser.add_argument("--json", action="store_true", help="Emit JSON to stdout")
-    args = parser.parse_args()
+    args = parser.parse_args(namespace=_Options())
 
     out = sys.stderr if args.json else sys.stdout
     sizes = [1000, 10000, 50000] if args.quick else [1000, 10000, 50000, 100000]

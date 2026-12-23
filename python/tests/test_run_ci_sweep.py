@@ -41,7 +41,7 @@ from _processes import CommandWord
 from _step_runs import Answer, StepCall, ends, install, passes
 
 from tools import run_ci
-from tools._common import EnvName, EnvValue, GateName
+from tools._common import EnvName, EnvValue, GateName, RelPath
 from tools._cpp_trees import LINT_LANE, LOCALS_LANE
 from tools._determinism_guard import Clock, Seconds
 from tools._records import records_dir
@@ -685,6 +685,117 @@ def test_a_relative_records_directory_refuses_the_sweep_before_git_is_asked_for_
     assert not any(repo.iterdir())
 
 
+class _SweepStartedError(Exception):
+    """Raised by the stand-in runner: the run got past every refusal and would sweep."""
+
+
+def _starts_the_sweep(opts: OptInOptions, ctx: RunContext) -> Runner:
+    """Stand in for the runner: report that the sweep would start, and run nothing."""
+    del opts, ctx
+    raise _SweepStartedError
+
+
+def _beside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, untracked: list[RelPath] | None
+) -> None:
+    """Plant a checkout whose untracked files git lists as ``untracked``, run outside CI."""
+    repo = _plant_discovery(tmp_path, monkeypatch)
+
+    def checkout() -> Path:
+        return repo
+
+    def listed(_root: Path) -> list[RelPath] | None:
+        return untracked
+
+    monkeypatch.setattr(run_ci, "_git_root", checkout)
+    monkeypatch.setattr(run_ci, "untracked_files", listed)
+    monkeypatch.setattr(run_ci, "Runner", _starts_the_sweep)
+    monkeypatch.setenv(_RECORDS_ENV, EnvValue(str(tmp_path / "records")))
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+
+def test_a_local_run_beside_an_untracked_file_is_refused_before_it_sweeps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[Prose]
+) -> None:
+    """Outside CI, a file git neither tracks nor ignores ends the run with 2, each one named."""
+    _beside(tmp_path, monkeypatch, [RelPath("python/tests/new.py"), RelPath("notes.txt")])
+    assert run_ci.main([]) == 2
+    assert capsys.readouterr() == (
+        "",
+        "run-ci: git neither tracks nor ignores these files, so no gate that reads"
+        + " git's list of files reads them:\n"
+        + "  python/tests/new.py\n"
+        + "  notes.txt\n"
+        + "Mark each file for the index with `git add -N <path>`, or remove it, and run"
+        + " again.\n",
+    )
+
+
+def test_a_nested_repository_is_named_as_one_beside_the_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[Prose]
+) -> None:
+    """An entry git ends with ``/`` is a repository: ignore it or remove it, never mark it."""
+    _beside(tmp_path, monkeypatch, [RelPath("inner/"), RelPath("notes.txt")])
+    assert run_ci.main([]) == 2
+    assert capsys.readouterr() == (
+        "",
+        "run-ci: git neither tracks nor ignores these files, so no gate that reads"
+        + " git's list of files reads them:\n"
+        + "  inner/ is a repository of its own: ignore it (.git/info/exclude) or remove it\n"
+        + "  notes.txt\n"
+        + "Mark each file for the index with `git add -N <path>`, or remove it, and run"
+        + " again.\n",
+    )
+
+
+def test_a_nested_repository_alone_is_named_with_no_file_to_mark(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[Prose]
+) -> None:
+    """With no plain file listed, the refusal says nothing of marking one."""
+    _beside(tmp_path, monkeypatch, [RelPath("inner/")])
+    assert run_ci.main([]) == 2
+    assert capsys.readouterr() == (
+        "",
+        "run-ci: git neither tracks nor ignores these files, so no gate that reads"
+        + " git's list of files reads them:\n"
+        + "  inner/ is a repository of its own: ignore it (.git/info/exclude) or remove it\n",
+    )
+
+
+def test_a_local_run_git_cannot_list_the_untracked_files_of_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[Prose]
+) -> None:
+    """Outside CI, a list git cannot give ends the run with 2 too."""
+    _beside(tmp_path, monkeypatch, None)
+    assert run_ci.main([]) == 2
+    assert capsys.readouterr() == (
+        "",
+        "run-ci: git cannot list the files it neither tracks nor ignores, so the run"
+        + " cannot say what its gates read\n",
+    )
+
+
+def test_a_local_run_with_no_untracked_file_sweeps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Outside CI, a checkout git lists no untracked file of goes on to its sweep."""
+    _beside(tmp_path, monkeypatch, [])
+    with pytest.raises(_SweepStartedError):
+        _ = run_ci.main([])
+
+
+def test_a_ci_run_beside_an_untracked_file_sweeps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under CI the run goes on, and its record vouches for no tree."""
+    _beside(tmp_path, monkeypatch, [RelPath("notes.txt")])
+    monkeypatch.setenv(EnvName("CI"), EnvValue("true"))
+    with pytest.raises(_SweepStartedError):
+        _ = run_ci.main([])
+
+
 def test_a_sweep_run_as_the_command_leaves_its_evidence_in_the_records_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -697,8 +808,12 @@ def test_a_sweep_run_as_the_command_leaves_its_evidence_in_the_records_directory
     def checkout() -> Path:
         return repo
 
+    def none_untracked(_root: Path) -> list[RelPath]:
+        return []
+
     monkeypatch.setattr(run_ci, "register_all_steps", one_step)
     monkeypatch.setattr(run_ci, "_git_root", checkout)
+    monkeypatch.setattr(run_ci, "untracked_files", none_untracked)
     _ = install(monkeypatch, {EXIT_0: passes})
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv(SOURCES_ENV, raising=False)

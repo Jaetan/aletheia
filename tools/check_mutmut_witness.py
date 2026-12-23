@@ -105,7 +105,7 @@ STATUSES: dict[ExitStatus | None, Prose] = {
     None: Prose("not checked"),
 }
 # What the lane's parser must read off the line mutmut prints for _EXITS.
-_COUNTS = MutmutCounts(killed=1, survived=1, timeout=1, skipped=1)
+_COUNTS = MutmutCounts(killed=1, survived=1, timeouts=1, skipped=1)
 # The scratch project's configuration: its one source, which mutmut asks for,
 # and the lane's log setting.
 _PYPROJECT = Prose('[tool.mutmut]\nsource_paths = ["m.py"]\nlog_to_file = true\n')
@@ -227,7 +227,7 @@ def facts_refused(scratch: Path) -> list[Prose]:
         refusals.append(Prose(f"the lane reads {counts} off mutmut's line {line!r}, not {_COUNTS}"))
     try:
         refusals += _tally_check_refusals(scratch / "artifacts", scratch / "mutants", line)
-    except (KeyError, ValueError) as exc:
+    except ValueError as exc:
         refusals.append(Prose(f"the lane cannot read mutmut's own .meta: {exc!r}"))
 
     config = cast("Callable[[], Config]", import_module("mutmut.configuration").config)()

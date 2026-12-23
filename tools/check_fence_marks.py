@@ -259,12 +259,7 @@ def scan_text(rel: RelPath, text: MarkdownText) -> list[Prose]:
 def _is_code(block: list[Prose]) -> bool:
     """Whether an indented block parses as Python that does something: a call, a binding, a with."""
     try:
-        tree = compile(
-            textwrap.dedent("\n".join(block)),
-            "<docstring>",
-            "exec",
-            ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT,
-        )
+        tree = ast.parse(textwrap.dedent("\n".join(block)), "<docstring>")
     except SyntaxError:
         return False
     return any(isinstance(node, _CODE_NODES) for node in ast.walk(tree))
@@ -325,7 +320,7 @@ def _unfenced(rel: RelPath, hosted: HostedText, *, docstring: bool) -> list[Pros
     return findings
 
 
-def _test_modules(sources: dict[RelPath, SourceText]) -> frozenset[RelPath]:
+def cfg_test_modules(sources: dict[RelPath, SourceText]) -> frozenset[RelPath]:
     """Return the Rust library files a ``#[cfg(test)]`` module declaration owns, nested ones too."""
     owned: set[RelPath] = set()
     for rel, text in sources.items():
@@ -333,12 +328,12 @@ def _test_modules(sources: dict[RelPath, SourceText]) -> frozenset[RelPath]:
             continue
         path = PurePosixPath(rel)
         here = path.parent if path.name in {"lib.rs", "mod.rs"} else path.parent / path.stem
-        for name in _TEST_MODULE.findall(text):
+        for declared in _TEST_MODULE.finditer(text):
+            module = here / declared[1]
             owned.update(
                 other
                 for other in sources
-                if other in {f"{here / name}.rs", f"{here / name}/mod.rs"}
-                or other.startswith(f"{here / name}/")
+                if other == f"{module}.rs" or other.startswith(f"{module}/")
             )
     return frozenset(owned)
 
@@ -400,7 +395,7 @@ def main() -> ExitStatus:
         RelPath(rel): SourceText((REPO_ROOT / rel).read_text(encoding="utf-8"))
         for rel in git_ls_files(REPO_ROOT, *(f"{root}*.rs" for root in _RUST_LIBRARY_ROOTS))
     }
-    test_modules = _test_modules(rust)
+    test_modules = cfg_test_modules(rust)
     scan = scan_tracked_tree(
         REPO_ROOT,
         lambda rel: _is_not_read(RelPath(rel)),

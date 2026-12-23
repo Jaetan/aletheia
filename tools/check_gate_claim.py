@@ -280,6 +280,16 @@ def _resolve_mode(mode: str) -> tuple[str, list[str]]:
     return msg, [line for line in files.splitlines() if line]
 
 
+# The commit whose claim is checked: a revision, or ``post-commit`` for the one just written.
+CheckedCommit = NewType("CheckedCommit", str)
+
+
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    mode: CheckedCommit
+
+
 def main() -> int:
     """Run the gate-claim provenance check and return the process exit code."""
     ap = argparse.ArgumentParser(
@@ -291,7 +301,7 @@ def main() -> int:
         default="HEAD",
         help="HEAD (default) | <commit-hash>",
     )
-    args = ap.parse_args()
+    args = ap.parse_args(namespace=_Options())
 
     msg, diff_files = _resolve_mode(args.mode)
 

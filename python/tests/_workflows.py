@@ -173,8 +173,8 @@ def reported_names(job_id: JobId, job: Job) -> set[ContextName]:
     expression picks, so each of them counts as a name the job can report.
     """
     name = job.get("name", ContextName(job_id))
-    picked = re.findall(r"'([^']*)'", name) if "${{" in name else []
-    return {name, *(ContextName(literal) for literal in picked)}
+    picked = re.finditer(r"'([^']*)'", name) if "${{" in name else ()
+    return {name, *(ContextName(literal[1]) for literal in picked)}
 
 
 def every_job() -> list[JobSteps]:

@@ -20,6 +20,7 @@ from tools.mutation_cpp_elements import (
     LineNumber,
     MullPath,
     MutantId,
+    MutantStatus,
     MutatorName,
     SourceLine,
 )
@@ -72,6 +73,7 @@ def _files(mutants: Sequence[_Mutant]) -> ElementsFiles:
                     f"{mutant.mutator}:{path}:{mutant.line}:1:{mutant.line}:1:0.{ordinal}"
                 ),
                 "mutatorName": mutant.mutator,
+                "status": MutantStatus("Killed"),
                 "location": {"start": {"line": mutant.line, "column": ColumnNumber(1)}},
             }
         )

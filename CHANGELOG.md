@@ -357,6 +357,10 @@ The format follows [Keep a Changelog 1.1.0][kac] and the project adheres to
 
 ### Fixed
 
+- **A damaged Python install config is named.** When `aletheia._install_config`
+  holds no library path, the loader raises `FFIError` with the command that
+  writes the file again, instead of an `AttributeError`.
+
 - **The YAML extra asks for PyYAML 6.0.5.** Under 6.0.3, each nested merge key
   of a checks file doubled the memory `load_checks` takes, so a file of a few
   hundred bytes could exhaust the host.

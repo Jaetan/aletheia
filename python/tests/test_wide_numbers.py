@@ -10,16 +10,12 @@ a bound whose measured value passes the reported ceiling names no number.
 """
 
 from fractions import Fraction
-from typing import NewType
 
 import pytest
-from _dbc_helpers import FrameNumber, dbc, extract_fd, message, signal
+from _dbc_helpers import DBCText, FrameNumber, dbc, extract_fd, message, signal
 
 from aletheia import AletheiaClient, InputBoundExceededError, Signal, ValidationError
 from aletheia.types import DLCCode
-
-# The statements of a DBC text after its message header, or a whole DBC text.
-DBCText = NewType("DBCText", str)
 
 _LIMIT = 2**128 - 1
 _U64_MAX = 2**64 - 1

@@ -241,7 +241,17 @@ def _to_json_payload(r: _BenchResult) -> _JsonPayload:
     }
 
 
-def parse_arguments() -> argparse.Namespace:
+class ThroughputOptions(argparse.Namespace):
+    """The mode's flags."""
+
+    frames: FrameCount
+    runs: RunCount
+    warmup: RunCount
+    lane: LaneNumber
+    json: bool
+
+
+def parse_arguments() -> ThroughputOptions:
     """Read the mode's flags from the command line, refusing a lane the mode does not have."""
     parser = argparse.ArgumentParser(description="Throughput benchmark")
     parser.add_argument("--frames", type=int, default=10000, help="Frames per run")
@@ -254,17 +264,15 @@ def parse_arguments() -> argparse.Namespace:
         help=f"Run only this lane, 1 to {THROUGHPUT_LANES} (default: 0, every lane)",
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON to stdout")
-    args = parser.parse_args()
-    lane = LaneNumber(args.lane)
-    if not 0 <= lane <= THROUGHPUT_LANES:
-        parser.error(f"--lane must be between 0 and {THROUGHPUT_LANES}, got {lane}")
+    args = parser.parse_args(namespace=ThroughputOptions())
+    if not 0 <= args.lane <= THROUGHPUT_LANES:
+        parser.error(f"--lane must be between 0 and {THROUGHPUT_LANES}, got {args.lane}")
     return args
 
 
 def _run() -> None:
     """Parse args, run the benchmark suite, emit summary."""
     args = parse_arguments()
-    lane = LaneNumber(args.lane)
 
     cfg = BenchmarkConfig(
         num_frames=args.frames,
@@ -284,7 +292,7 @@ def _run() -> None:
     # Every client here runs on one core; the kernel checks the property
     # bundles as they are built, before any client opens.
     start_runtime(1)
-    benchmarks = select_lane(_build_benchmarks(load_dbc(), load_canfd_dbc()), lane)
+    benchmarks = select_lane(_build_benchmarks(load_dbc(), load_canfd_dbc()), args.lane)
 
     results: list[_BenchResult] = []
     for name, func in benchmarks:
@@ -299,10 +307,10 @@ def _run() -> None:
 
     if cfg.json_output:
         parameters: ThroughputParameters = {
-            "frames": FrameCount(cfg.num_frames),
-            "runs": RunCount(cfg.num_runs),
-            "warmup": RunCount(cfg.warmup_runs),
-            "lane": lane,
+            "frames": args.frames,
+            "runs": args.runs,
+            "warmup": args.warmup,
+            "lane": args.lane,
         }
         emit_json_report("throughput", parameters, [_to_json_payload(r) for r in results])
 

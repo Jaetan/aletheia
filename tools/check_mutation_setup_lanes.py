@@ -15,7 +15,6 @@ invariant 8's own refusal.
 from __future__ import annotations
 
 import collections
-import datetime as dt
 import fnmatch
 import os
 import re
@@ -28,6 +27,7 @@ from typing import Literal, NamedTuple, NewType, NoReturn, TypedDict, cast
 import yaml
 from cmakelang import lex
 
+from tools._common import TomlString, TomlTable, TomlValue
 from tools.bundle_licences import mapping_keys, repeated_key
 from tools.mutation_cpp import CPP_TEST_TARGET
 from tools.mutation_go import GO_CONFIG
@@ -58,29 +58,10 @@ def read_or_exit(path: Path) -> FileText:
         exit_unreadable(path, Prose(str(exc)))
 
 
-# What a TOML document holds at a key, as tomllib hands it back: a string, a
-# number, a boolean, a date or time, an array or a table, nested without bound.
-TomlString = NewType("TomlString", str)
-TomlInteger = NewType("TomlInteger", int)
-TomlFloat = NewType("TomlFloat", float)
-type TomlValue = (
-    TomlString
-    | TomlInteger
-    | TomlFloat
-    | bool
-    | dt.datetime
-    | dt.date
-    | dt.time
-    | list[TomlValue]
-    | dict[TomlString, TomlValue]
-)
-type TomlTable = dict[TomlString, TomlValue]
-
-
 def toml_or_exit(path: Path) -> TomlTable:
     """Return the TOML document at ``path``, or stop the gate with exit 2."""
     try:
-        return cast("TomlTable", tomllib.loads(read_or_exit(path)))
+        return tomllib.loads(read_or_exit(path))
     except tomllib.TOMLDecodeError as exc:
         exit_unreadable(path, Prose(str(exc)))
 
@@ -120,7 +101,12 @@ def walked_or_exit(directory: Path, pattern: Glob) -> list[Path]:
     """Return the files under ``directory`` named like ``pattern``, sorted, or exit 2."""
 
     def refuse(exc: OSError) -> NoReturn:
-        exit_unreadable(Path(exc.filename or directory), Prose(exc.strerror or str(exc)))
+        match exc:
+            case OSError(filename=str() as name):
+                unread = Path(name)
+            case _:
+                unread = directory
+        exit_unreadable(unread, Prose(exc.strerror or str(exc)))
 
     return sorted(
         Path(root, name)

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import Final, NamedTuple, NewType
 
+from _dbc_helpers import DBCText
+
 from tools.benchmark_gate import MAX_ALLOCATION_DOUBLING
 
 from aletheia import AletheiaClient, allocated_bytes
@@ -26,9 +28,8 @@ from aletheia.common_types import AllocatedBytes
 # per pair of its signals.
 _OVERLAPPING_SIGNALS: Final = 50
 
-# How many messages a DBC text holds, and the text itself.
+# How many messages a DBC text holds.
 MessageCount = NewType("MessageCount", int)
-DBCText = NewType("DBCText", str)
 IssueCount = NewType("IssueCount", int)
 
 

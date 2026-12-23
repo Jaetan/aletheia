@@ -358,7 +358,8 @@ aletheia_send_frame(void *state, const struct aletheia_frame *frame);
 
 /*
  * Send a CAN error frame for LTL analysis: a bus-error event, which carries a
- * timestamp and nothing else. Reads the frame's timestamp only.
+ * timestamp and nothing else. Reads the frame's timestamp only. A NULL frame
+ * is refused.
  * @return  Same contract as aletheia_send_frame().
  */
 [[nodiscard("free the reply with aletheia_free_str")]] char *
@@ -366,7 +367,8 @@ aletheia_send_error(void *state, const struct aletheia_frame *frame);
 
 /*
  * Send a CAN remote frame for LTL analysis: an identifier and no payload
- * (ISO 11898). Reads the frame's timestamp, can_id and extended.
+ * (ISO 11898). Reads the frame's timestamp, can_id and extended. A NULL frame
+ * is refused.
  * @return  Same contract as aletheia_send_frame().
  */
 [[nodiscard("free the reply with aletheia_free_str")]] char *
@@ -382,7 +384,8 @@ aletheia_send_remote(void *state, const struct aletheia_frame *frame);
 /*
  * Extract a frame's signals against the loaded DBC, answering JSON.
  *
- * Reads the frame's can_id, extended, dlc, data and data_len.
+ * Reads the frame's can_id, extended, dlc, data and data_len. A NULL frame is
+ * refused.
  * @return  Same contract as aletheia_send_frame().
  */
 [[nodiscard("free the reply with aletheia_free_str")]] char *
@@ -478,7 +481,8 @@ aletheia_check_property(const struct aletheia_text *property, struct aletheia_pr
 void aletheia_free_str(char *ptr);
 
 /*
- * Free the data aletheia_extract_signals_bin() allocated.
+ * Free the data aletheia_extract_signals_bin() allocated. Passing NULL is safe
+ * (no-op).
  */
 void aletheia_free_buf(uint8_t *ptr);
 

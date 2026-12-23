@@ -6,7 +6,7 @@ Scope: ALL source files in `python/aletheia/`, test files in `python/tests/`, be
 - `pylint` must report **no message** (exit status 0). Any message is a blocking finding. `python/pyproject.toml` sets `fail-on` to every category, so any message fails the run, and scores one point per message, so 10.00/10 means none; pylint's default formula divides by the statement count and rounds several messages over this tree back to 10.00.
 - `basedpyright` must produce **zero errors and zero warnings**. Any new diagnostic is a blocking finding.
 - **Adding any suppression annotation** (`# type: ignore`, `# pylint: disable`, `# noqa`, `# pyright: ignore`) **requires user approval**. Propose the annotation with justification; do not add it without explicit permission.
-- **`tools/` is in scope, same bar, no exceptions** (user directive 2026-05-26): every `tools/*.py` gate/helper script must reach pylint with no message / basedpyright 0/0/0 **by FIXING the code, never by suppressing or ignoring what the linters report**. The suppression rule above applies in full; for `tools/` the standing answer is fix-don't-suppress. Existing debt is NOT grandfathered — it gets fixed (remove any `# pylint: disable=...`, then fix the underlying issue), not waived. Worked example: the IWYU stack (`iwyu.py` / `_iwyu.py` / `_warm.py` / `warm_check_properties.py`) all sit at no pylint message / 0/0/0 with zero suppressions.
+- **`tools/` is in scope, same bar, no exceptions** (user directive 2026-05-26): every `tools/*.py` gate/helper script must reach pylint with no message / basedpyright 0/0/0 **by FIXING the code, never by suppressing or ignoring what the linters report**. The suppression rule above applies in full; for `tools/` the standing answer is fix-don't-suppress. Existing debt is NOT grandfathered — it gets fixed (remove any `# pylint: disable=...`, then fix the underlying issue), not waived. Worked example: the IWYU stack (`iwyu.py` / `_iwyu.py` / `_warm.py` / `warm_check_properties.py`) all sit at no pylint message / 0/0/0 with zero suppressions. One setting narrows a rule, `exclude-too-few-public-methods` in `python/pyproject.toml`: a program's options class is a subclass of `argparse.Namespace`, which has no public method to count (user approval 2026-12-23).
 - `python -m tools.check_precise_hints` must pass: every imprecise type hint of cat 8 (`Any` or `object`, or a generic given no parameters; `str`, `int`, `float` or `bytes` anywhere in a hint; three or more nested subscripts; a type alias, or a `NewType` over a shape, holding any of these; the type a `cast` names is read as a hint too) in a tracked Python file outside `.archive/`, or in the Python a probe hands its interpreter, is named in `docs/PYTHON_IMPRECISE_HINTS.yaml`, and no row there names more hints than its file holds. The record is a ratchet, so it only shrinks: a row leaves it by the change that types its hints, and **adding a row requires user approval**, on the same footing as a suppression annotation. A `NewType` reads as precise, so prose gets one of its own: `aletheia.common_types.Prose`, which the library and `tools/` share, as they share `ExitStatus`.
 
 ### Hygiene/Style (6)
@@ -96,10 +96,10 @@ Scope: ALL source files in `python/aletheia/`, test files in `python/tests/`, be
 cd python && python3 -m pytest tests/ -v
 cd python && python3 -X dev -m pytest tests/ -v
 cd python && python3 -m pytest tests/ --random-order --random-order-bucket=package
-# The three linters read one set: the package's sources, tests and benchmarks,
-# and the repository root's Python (ROOT_PYTHON in tools/_ci_steps.py).
-cd python && basedpyright aletheia/ tests/ benchmarks/ ../tools ../benchmarks ../examples ../conftest.py
-cd python && pylint aletheia/ tests/ benchmarks/ ../tools ../benchmarks ../examples ../conftest.py
+# The three linters read one set: the package's sources, tests, benchmarks and
+# type stubs, and the repository root's Python (ROOT_PYTHON in tools/_ci_steps.py).
+cd python && basedpyright aletheia/ tests/ benchmarks/ stubs/ ../tools ../benchmarks ../examples ../conftest.py
+cd python && pylint aletheia/ tests/ benchmarks/ stubs/ ../tools ../benchmarks ../examples ../conftest.py
 ruff check --no-cache python tools benchmarks examples conftest.py  # from the repo root, so ruff.toml is the config
 ruff format --check python tools benchmarks examples conftest.py
 # Cat 32 doc-example harness: runs every Python fence of the documents

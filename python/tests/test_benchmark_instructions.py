@@ -8,7 +8,7 @@ counts' difference, refused when the larger run counted no more; each lane of
 each binding runs at both frame counts, one lane alone, under valgrind; and
 the counts land under their binding and lane in the schema's order, whatever
 order the runs finish in.  The runs are a stand-in here, driven on the test's
-own thread.
+own thread, and one run's settings are read by a stand-in valgrind.
 """
 
 from __future__ import annotations
@@ -20,12 +20,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _executors import DrivenExecutor, Order
+from _stand_in import ScriptSource, ToolName, install_stand_in
 
+from tools._common import BindingName
 from tools.benchmark_instructions import (
     FRAMES_HIGH,
     FRAMES_LOW,
     VALGRIND,
-    BindingName,
     CommandWord,
     CountedRun,
     CountError,
@@ -34,6 +35,7 @@ from tools.benchmark_instructions import (
     LaneNumber,
     RunText,
     count_lanes,
+    count_run,
     lane_names,
     parse_total,
     per_operation,
@@ -103,6 +105,34 @@ def test_each_run_counts_one_lane_alone_under_valgrind() -> None:
     go = run_argv(CountedRun(_GO, LaneNumber(3), FRAMES_HIGH))
     assert python == [*VALGRIND, "/venv/bin/python3", "-m", "benchmarks.throughput", *flags]
     assert go == [*VALGRIND, "/repo/go/benchmarks/benchmark", "throughput", *flags]
+
+
+# A stand-in valgrind: it writes a log with one total, and beside itself the settings it was given.
+_VALGRIND = ScriptSource(
+    """\
+import os
+import sys
+from pathlib import Path
+
+names = ("ALETHEIA_RTS_OPTS", "GOMAXPROCS", "PYTHONHASHSEED")
+given = "".join(f"{name}={os.environ.get(name)}\\n" for name in names)
+Path(__file__).with_name("given").write_text(given, encoding="utf-8")
+log = Path(sys.argv[1].removeprefix("--log-file="))
+log.write_text("==7== I   refs:      1,000\\n", encoding="utf-8")
+"""
+)
+
+
+@pytest.mark.process("a counted run's settings are read by the process that gets them")
+def test_a_counted_run_gets_the_settings_its_count_rests_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The idle collector is off, Go has one processor, and Python hashes alike in each run."""
+    install_stand_in(tmp_path, monkeypatch, ToolName("valgrind"), _VALGRIND)
+    run = CountedRun(_GO._replace(cwd=tmp_path), LaneNumber(5), FRAMES_LOW)
+    assert count_run(run) == InstructionCount(1_000)
+    given = (tmp_path / "bin" / "given").read_text(encoding="utf-8")
+    assert given == "ALETHEIA_RTS_OPTS=-I0\nGOMAXPROCS=1\nPYTHONHASHSEED=0\n"
 
 
 def test_the_lanes_are_the_schema_s_six_in_order() -> None:

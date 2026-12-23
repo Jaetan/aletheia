@@ -212,7 +212,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, NewType
 
-from tools._branch_diff import branch_changes
+from tools._branch_diff import LANE_TOOL_PATHS, branch_changes
 from tools._common import (
     EnvName,
     EnvValue,
@@ -305,13 +305,13 @@ class MutmutCounts:
 
     killed: int
     survived: int
-    timeout: int
+    timeouts: int
     skipped: int
 
     @property
     def total(self) -> int:
         """Sum across every parsed status section."""
-        return self.killed + self.survived + self.timeout + self.skipped
+        return self.killed + self.survived + self.timeouts + self.skipped
 
 
 # A mutant ``mutmut results`` lists as ending on a signal it names (``segfault``, which it
@@ -337,26 +337,28 @@ def parse_mutmut(raw: str) -> MutmutCounts:
     that keeps the gate-critical SURVIVOR count correct even if the killed
     count (score only) is lost.  Legacy ``X/Y mutants`` last.
     """
-    summary = re.findall(
-        r"🎉\s*(\d+)\s+🫥\s*(\d+)\s+⏰\s*(\d+)\s+🤔\s*(\d+)\s+🙁\s*(\d+)",
-        raw,
+    summaries = list(
+        re.finditer(
+            r"🎉\s*(\d+)\s+🫥\s*(\d+)\s+⏰\s*(\d+)\s+🤔\s*(\d+)\s+🙁\s*(\d+)",
+            raw,
+        )
     )
-    if summary:
-        killed, no_tests, timeout, _suspicious, survived = (int(x) for x in summary[-1])
-        return MutmutCounts(killed=killed, survived=survived, timeout=timeout, skipped=no_tests)
+    if summaries:
+        killed, no_tests, timeouts, _suspicious, survived = map(int, summaries[-1].groups())
+        return MutmutCounts(killed=killed, survived=survived, timeouts=timeouts, skipped=no_tests)
     # Fallback: count per-mutant status lines emitted by `mutmut results`.
     survived = len(re.findall(r":\s*survived\s*$", raw, re.MULTILINE))
     no_tests = len(re.findall(r":\s*no tests\s*$", raw, re.MULTILINE))
-    timeout = len(re.findall(r":\s*timeout\s*$", raw, re.MULTILINE))
-    if survived or no_tests or timeout:
+    timeouts = len(re.findall(r":\s*timeout\s*$", raw, re.MULTILINE))
+    if survived or no_tests or timeouts:
         # killed is not listed by `mutmut results`; left 0 (score-only loss).
-        return MutmutCounts(killed=0, survived=survived, timeout=timeout, skipped=no_tests)
+        return MutmutCounts(killed=0, survived=survived, timeouts=timeouts, skipped=no_tests)
     # Legacy parse: the older "X/Y mutants" line.
     legacy = re.search(r"(\d+)\s*/\s*(\d+)\s*mutants?", raw)
     if legacy:
         killed, total = int(legacy.group(1)), int(legacy.group(2))
-        return MutmutCounts(killed=killed, survived=total - killed, timeout=0, skipped=0)
-    return MutmutCounts(killed=0, survived=0, timeout=0, skipped=0)
+        return MutmutCounts(killed=killed, survived=total - killed, timeouts=0, skipped=0)
+    return MutmutCounts(killed=0, survived=0, timeouts=0, skipped=0)
 
 
 def _check_python_tools() -> tuple[Path, Path] | str:
@@ -408,10 +410,10 @@ def python_witness_refusal(artifact_dir: Path, mutants: Path, raw: Prose) -> Pro
     its tests start, so a name missing from the tally is a run the witness did
     not see, and it is off for every run like it.
     """
-    totals = _MUTMUT_TOTAL.findall(raw)
+    totals = [int(line[2]) for line in _MUTMUT_TOTAL.finditer(raw)]
     if not totals:
         return Prose("mutmut printed no count to hold its .meta files to, so no run was checked")
-    total = int(totals[-1][1])
+    total = totals[-1]
     exits = read_exits(mutants)
     if len(exits) < total:
         return Prose(
@@ -474,7 +476,7 @@ def _crashes(results: Prose) -> tuple[CrashedMutant, ...]:
     """Name the mutants whose process a signal or an exit mutmut does not know ended."""
     return tuple(
         sorted(
-            CrashedMutant(f"{name}: {status}") for name, status in _CRASHED_MUTANT.findall(results)
+            CrashedMutant(f"{crash[1]}: {crash[2]}") for crash in _CRASHED_MUTANT.finditer(results)
         )
     )
 
@@ -586,7 +588,7 @@ def _sweep_python(artifact_dir: Path, stage: ShardNumber | None) -> MutationRepo
         counts.killed,
         counts.survived,
         raw,
-        observed=Observed(timeouts=counts.timeout, crashes=_crashes(Prose(results_proc.stdout))),
+        observed=Observed(timeouts=counts.timeouts, crashes=_crashes(Prose(results_proc.stdout))),
     )
 
 
@@ -629,8 +631,8 @@ def merge_python_shards(artifact_dir: Path, commit: ShortSha) -> MutationReport:
     crashes = sorted(
         crash
         for part in parts
-        for section in _RESULTS_SECTION.findall(part.log)
-        for crash in _crashes(Prose(section))
+        for section in _RESULTS_SECTION.finditer(part.log)
+        for crash in _crashes(Prose(section[1]))
     )
     return MutationReport(
         PYTHON_LANE,
@@ -638,7 +640,7 @@ def merge_python_shards(artifact_dir: Path, commit: ShortSha) -> MutationReport:
         sum(count.killed for count in counts),
         sum(count.survived for count in counts),
         raw,
-        observed=Observed(timeouts=sum(count.timeout for count in counts), crashes=tuple(crashes)),
+        observed=Observed(timeouts=sum(count.timeouts for count in counts), crashes=tuple(crashes)),
     )
 
 
@@ -816,6 +818,7 @@ KERNEL_PATHS: tuple[str, ...] = (
 )
 _GLOBAL_MUTATION_PATHS: tuple[str, ...] = (
     *KERNEL_PATHS,
+    *LANE_TOOL_PATHS,
     # The harness, every module of it: the runner, the scope question a lane
     # asks before installing a toolchain, the C++ lane, its report shapes, its
     # kill-route census and its slice partition.  A prefix rather than a list,
@@ -824,13 +827,8 @@ _GLOBAL_MUTATION_PATHS: tuple[str, ...] = (
     # own pull request.
     "tools/mutation_",
     "tools/cpp_scratch.py",  # the C++ lane's scratch-directory reaping
-    "tools/_branch_diff.py",  # how the runner reads what the branch changed
     "tools/mull/",  # the patches the Mull plugin is built with, which decide its mutants
     "tools/build_mull.sh",  # the Mull release the plugin is built from, and how
-    "tools/_common.py",  # the harness's shared helpers
-    "tools/_progress.py",  # how the harness reports its progress to the watchdog
-    "tools/_resources.py",  # the CPU budget the C++ lane builds with
-    "tools/__init__.py",  # the package every harness module is imported through
     # The gates on a pinned tool's fact that the lanes run, and how every such
     # gate reads the branch: GitHub runs one only where its lane sweeps, as a
     # local run runs it, so a change to what it rests on sweeps the lanes.

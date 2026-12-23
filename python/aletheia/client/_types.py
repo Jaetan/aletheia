@@ -448,21 +448,19 @@ class FrameResult:
         """
         batch = cast("PropertyBatchResponse", self.response)
         if "results" not in batch:
-            raise _no_results(batch)
+            raise _no_results()
         return batch["results"]
 
 
-def _no_results(batch: PropertyBatchResponse) -> ProtocolError:
+def _no_results() -> ProtocolError:
     """Refuse a ``property_batch`` without ``results`` in the one form of a reply refusal.
 
     The one form's module reads :class:`ProtocolError` from this one, so it is
     imported where the refusal is built rather than at the top.
     """
     shape = importlib.import_module("aletheia.client._helpers.reply_shape")
-    refusal: ProtocolError = shape.reply_refusal(
-        shape.at(shape.REPLY_ROOT, "results"), shape.ARRAY, shape.came(batch, "results")
-    )
-    return refusal
+    refuse = cast("Callable[[], ProtocolError]", shape.no_results)
+    return refuse()
 
 
 def make_frame_result(

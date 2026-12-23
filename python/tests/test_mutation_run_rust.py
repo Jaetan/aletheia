@@ -23,11 +23,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, NewType, NoReturn, SupportsInt, cast
 
+import pytest
 from _executors import DrivenExecutor
+from _planted_document import refusal_of
 from _processes import CommandWord
 from _scratch_copies import install as install_copies
 
 from tools import mutation_run, mutation_rust
+from tools._documents import DocumentShapeError, ItemPlace
 from tools.mutation_go import ShortSha
 from tools.mutation_report import MutantCount, MutationReport, Observed
 
@@ -36,9 +39,9 @@ from aletheia.common_types import Prose
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
 
-    import pytest
     from _scratch_copies import ScratchCopies
 
+    from tools._documents import Step
     from tools.mutation_report import BindingSpec
 
 
@@ -99,6 +102,50 @@ def _read_line(root: Path) -> Callable[[str, int], str]:
 
 def _spec(survivors: int = 2, **baseline: object) -> dict[str, BindingSpec]:
     return {"rust": cast("BindingSpec", {"baseline": {"survivors": survivors, **baseline}})}
+
+
+def test_the_outcomes_are_checked_and_kept_whole() -> None:
+    """What the lane reads is held to its kind, and what it does not read is kept."""
+    document = json.loads(json.dumps(_OUTCOMES))
+    assert mutation_rust.read_outcomes(document) == _OUTCOMES
+
+
+_MUTANT_PATH = ("outcomes", ItemPlace(1), "scenario", "Mutant")
+
+
+@pytest.mark.parametrize(
+    ("path", "refusal"),
+    [
+        (("total_mutants",), Prose("total_mutants is not a whole number")),
+        (("caught",), Prose("caught is not a whole number")),
+        (("missed",), Prose("missed is not a whole number")),
+        (("timeout",), Prose("timeout is not a whole number")),
+        (("unviable",), Prose("unviable is not a whole number")),
+        (("success",), Prose("success is not a whole number")),
+        (("outcomes",), Prose("outcomes is not a list")),
+        (("outcomes", ItemPlace(0), "summary"), Prose("outcomes.0.summary is not a string")),
+        (
+            ("outcomes", ItemPlace(0), "scenario"),
+            Prose("outcomes.0.scenario.Mutant.file is not a string"),
+        ),
+        ((*_MUTANT_PATH, "file"), Prose("outcomes.1.scenario.Mutant.file is not a string")),
+        ((*_MUTANT_PATH, "name"), Prose("outcomes.1.scenario.Mutant.name is not a string")),
+        *(
+            (
+                (*_MUTANT_PATH, "span", end, field),
+                Prose(f"outcomes.1.scenario.Mutant.span.{end}.{field} is not a whole number"),
+            )
+            for end in ("start", "end")
+            for field in ("line", "column")
+        ),
+    ],
+)
+def test_outcomes_of_another_shape_are_refused_by_the_path(
+    path: tuple[Step, ...], refusal: Prose
+) -> None:
+    """The counts, each outcome's bucket and each mutant's identity are held to their kinds."""
+    document = json.loads(json.dumps(_OUTCOMES))
+    assert refusal_of(mutation_rust.read_outcomes, document, *path) == refusal
 
 
 def test_the_counts_are_read_from_the_outcomes() -> None:
@@ -499,8 +546,8 @@ def test_the_jobs_merge_into_the_whole_sweep(
     assert merged.error is None
     assert merged.binding == "rust"
     assert (merged.killed, merged.survived) == (len(_LISTED), 0)
-    outcomes = json.loads((tmp_path / "out" / mutation_rust.OUTCOMES).read_text(encoding="utf-8"))
-    assert outcomes["total_mutants"] == len(_LISTED)
+    written = (tmp_path / "out" / mutation_rust.OUTCOMES).read_text(encoding="utf-8")
+    assert mutation_rust.read_outcomes(json.loads(written))["total_mutants"] == len(_LISTED)
     # The merge reads the commit of the tree it merges for.
     assert lane.commit.asked == [lane.repo]
 
@@ -548,6 +595,41 @@ def test_a_shard_missing_from_the_jobs_is_refused(
     merged = _merge(jobs, monkeypatch, tmp_path / "out")
     assert merged.error is not None
     assert "0 copies of shard 5's outcomes" in merged.error
+
+
+def test_a_shard_whose_outcomes_do_not_read_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Outcomes of another shape are no shard to merge: the jobs' merge and a job's say whose."""
+    jobs = _every_job(tmp_path, monkeypatch)
+    outcomes = next(jobs.rglob("shard-5/mutants.out/outcomes.json"))
+    _ = outcomes.write_text('{"total_mutants": "1"}', encoding="utf-8")
+    refusal = "shard 5's outcomes: total_mutants is not a whole number"
+    assert _merge(jobs, monkeypatch, tmp_path / "out").error == refusal
+
+
+def test_a_job_whose_own_shard_does_not_read_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep reads each shard it ran as the merge does, and says whose outcomes are wrong."""
+    lane = _sweepable(tmp_path, monkeypatch)
+
+    def spoil() -> None:
+        out = Path(lane.cargo.sweeps[-1].after(CommandWord("--output")))
+        _ = (out / "mutants.out" / mutation_rust.OUTCOMES.name).write_text('{"total_mutants": "1"}')
+
+    lane.cargo.after_caught = spoil
+    report = _job(tmp_path / "jobs", monkeypatch, mutation_rust.RustJob(1))
+    assert report.error == "shard 0's outcomes: total_mutants is not a whole number"
+
+
+def test_written_outcomes_of_another_shape_give_no_rows_but_a_refusal(tmp_path: Path) -> None:
+    """The ledger's rows come from outcomes that read, or from none."""
+    path = tmp_path / mutation_rust.OUTCOMES
+    path.parent.mkdir(parents=True)
+    _ = path.write_text("{}", encoding="utf-8")
+    with pytest.raises(DocumentShapeError, match=r"^total_mutants is not a whole number$"):
+        _ = mutation_rust.rust_survivor_rows(tmp_path)
 
 
 def test_a_stage_that_is_no_job_is_an_error(

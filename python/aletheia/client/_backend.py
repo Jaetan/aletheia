@@ -25,6 +25,7 @@ import ctypes
 from collections import deque
 from typing import TYPE_CHECKING, NoReturn, Protocol, runtime_checkable
 
+from aletheia.client._entries import EntryStatus
 from aletheia.client._ffi import (
     AletheiaBuffer,
     AletheiaFrame,
@@ -52,6 +53,8 @@ from aletheia.types import DLCCode
 if TYPE_CHECKING:
     from fractions import Fraction
     from pathlib import Path
+
+    from aletheia.client._entries import AletheiaLibrary
 
 
 class BinaryPathUnsupportedError(AletheiaError):
@@ -215,7 +218,9 @@ class Backend(Protocol):
 # ---------------------------------------------------------------------------
 
 
-def _decode_and_free_response(lib: ctypes.CDLL, ptr: int, entry: EntrySymbol) -> bytes:
+def _decode_and_free_response(
+    lib: AletheiaLibrary, ptr: KernelString | None, entry: EntrySymbol
+) -> bytes:
     """Read the C-string ``entry`` answered at ``ptr`` as ``bytes`` and free it.
 
     Common shape for every ``aletheia_*`` C function that returns a
@@ -224,17 +229,17 @@ def _decode_and_free_response(lib: ctypes.CDLL, ptr: int, entry: EntrySymbol) ->
     :class:`FFIError` reading ``<entry> returned null``.
     """
     try:
-        raw = ctypes.cast(ptr, ctypes.c_char_p).value
+        raw = ctypes.c_char_p(ptr).value
         if raw is None:
             msg = f"{entry} returned null"
             raise FFIError(msg)
         return raw
     finally:
-        free_kernel_string(lib, KernelString(ptr))
+        free_kernel_string(lib, ptr)
 
 
 def _decode_out_err(
-    lib: ctypes.CDLL,
+    lib: AletheiaLibrary,
     out: AletheiaBuffer,
     prefix: str,
 ) -> NoReturn:
@@ -335,7 +340,7 @@ class FFIBackend:  # pylint: disable=too-many-public-methods
                 process may use.
 
         """
-        self._lib: ctypes.CDLL = open_library(lib_path)
+        self._lib: AletheiaLibrary = open_library(lib_path)
         RTSState.acquire(self._lib, rts_cores)
         self._rts_cores = rts_cores if rts_cores is not None else RTSState.cores
 
@@ -476,13 +481,15 @@ class FFIBackend:  # pylint: disable=too-many-public-methods
         packed = _signal_values(indices, values)
         out_buf = (ctypes.c_uint8 * expected_bytes)()
         out = AletheiaBuffer(data=out_buf, size=expected_bytes)
-        status = self._lib.aletheia_build_frame_bin(
-            ctypes.c_void_p(state),
-            ctypes.byref(frame),
-            ctypes.byref(packed),
-            ctypes.byref(out),
+        status = EntryStatus(
+            self._lib.aletheia_build_frame_bin(
+                ctypes.c_void_p(state),
+                ctypes.byref(frame),
+                ctypes.byref(packed),
+                ctypes.byref(out),
+            )
         )
-        if status != 0:
+        if status is EntryStatus.REFUSED:
             _decode_out_err(self._lib, out, "build_frame failed")
         return ctypes.string_at(out_buf, size=out.size)
 
@@ -503,13 +510,15 @@ class FFIBackend:  # pylint: disable=too-many-public-methods
         packed = _signal_values(indices, values)
         out_buf = (ctypes.c_uint8 * expected_bytes)()
         out = AletheiaBuffer(data=out_buf, size=expected_bytes)
-        status = self._lib.aletheia_update_frame_bin(
-            ctypes.c_void_p(state),
-            ctypes.byref(frame),
-            ctypes.byref(packed),
-            ctypes.byref(out),
+        status = EntryStatus(
+            self._lib.aletheia_update_frame_bin(
+                ctypes.c_void_p(state),
+                ctypes.byref(frame),
+                ctypes.byref(packed),
+                ctypes.byref(out),
+            )
         )
-        if status != 0:
+        if status is EntryStatus.REFUSED:
             _decode_out_err(self._lib, out, "update_frame failed")
         return ctypes.string_at(out_buf, size=out.size)
 
@@ -525,12 +534,14 @@ class FFIBackend:  # pylint: disable=too-many-public-methods
         """Extract signals via the binary path; returns the packed-binary buffer."""
         frame = _payload_frame(can_id=can_id, extended=extended, dlc=dlc, data=data)
         out = AletheiaBuffer()
-        status = self._lib.aletheia_extract_signals_bin(
-            ctypes.c_void_p(state),
-            ctypes.byref(frame),
-            ctypes.byref(out),
+        status = EntryStatus(
+            self._lib.aletheia_extract_signals_bin(
+                ctypes.c_void_p(state),
+                ctypes.byref(frame),
+                ctypes.byref(out),
+            )
         )
-        if status != 0:
+        if status is EntryStatus.REFUSED:
             _decode_out_err(self._lib, out, "extract_signals failed")
         try:
             return ctypes.string_at(out.data, size=out.size)

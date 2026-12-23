@@ -126,15 +126,13 @@ from typing import TYPE_CHECKING, NewType, cast
 import yaml
 
 from tools import check_mutation_setup_imports as collection_imports
-from tools._common import RelPath, emit
+from tools._common import BindingName, RelPath, TomlString, TomlTable, emit
 from tools.check_mutation_setup_lanes import (
     GO_DEFAULT_OFF_MUTATORS,
     MUTANTS_TOML_PATH,
     PYPROJECT_PATH,
     REPO_ROOT,
     Glob,
-    TomlString,
-    TomlTable,
     cpp_lane_links_the_library_statically,
     cpp_lane_runs_every_integration_case,
     cpp_lane_runs_no_doc_harness,
@@ -161,9 +159,6 @@ if TYPE_CHECKING:
     from tools.mutation_cpp_slices import FileRuns
 
 SPEC_PATH = REPO_ROOT / "docs" / "MUTATION_BENCH.yaml"
-
-# A binding as the record names its block.
-BindingName = NewType("BindingName", str)
 
 # An ``--ignore=tests/<name>.py`` entry in the mutmut pytest args.
 _IGNORE_ARG_RE = re.compile(r"^--ignore=(tests/[\w./-]+\.py)$")
@@ -484,7 +479,7 @@ def every_block_records_its_counts(bindings: dict[str, object]) -> list[Prose]:
     from its lane, and nothing else says so.
     """
     failures: list[Prose] = []
-    for name in map(BindingName, bindings):
+    for name in (BindingName(binding) for binding in bindings):
         baseline = _baseline(bindings, name)
         if "survivors" not in baseline:
             continue
@@ -522,7 +517,7 @@ def ledger_rows_still_name_their_line(bindings: dict[str, object]) -> list[Prose
     mutants of one line share it, and the tree does not say how many.
     """
     failures: list[Prose] = []
-    for binding_name in map(BindingName, bindings):
+    for binding_name in (BindingName(binding) for binding in bindings):
         baseline = _baseline(bindings, binding_name)
         for name in _LEDGERS:
             rows = baseline.get(name, [])
@@ -566,7 +561,7 @@ def _row_names_its_line(
 def _ledger_rows(bindings: dict[str, object]) -> int:
     """Count the ledger rows the record carries, over every binding and every ledger."""
     total = 0
-    for binding_name in map(BindingName, bindings):
+    for binding_name in (BindingName(binding) for binding in bindings):
         baseline = _baseline(bindings, binding_name)
         for name in _LEDGERS:
             rows = baseline.get(name, [])

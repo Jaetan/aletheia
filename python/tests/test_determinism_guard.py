@@ -284,8 +284,14 @@ def test_a_marked_test_starts_the_process_its_claim_needs(pytester: pytest.Pytes
 @pytest.mark.parametrize("name", [MarkName("process"), MarkName("runtime_cores")])
 @pytest.mark.parametrize(
     "arguments",
-    [SourceText(""), SourceText('("")'), SourceText('("  ")'), SourceText('(reason="the claim")')],
-    ids=["bare", "empty", "blank", "keyword"],
+    [
+        SourceText(""),
+        SourceText('("")'),
+        SourceText('("  ")'),
+        SourceText('(reason="the claim")'),
+        SourceText('("the claim", "another")'),
+    ],
+    ids=["bare", "empty", "blank", "keyword", "two"],
 )
 def test_a_mark_without_one_reason_fails_at_setup(
     pytester: pytest.Pytester, name: MarkName, arguments: SourceText

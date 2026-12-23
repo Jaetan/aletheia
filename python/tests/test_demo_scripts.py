@@ -23,7 +23,6 @@ for a script it does not name.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -32,6 +31,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _kernel_rows import Envelope, refused_code
 from _stand_in import StandInName, stand_in_kernel
 
 from aletheia.client._ffi import find_ffi_library
@@ -113,10 +113,10 @@ def test_demo_script_runs(script: Path, tmp_path: Path) -> None:
     assert not written, f"example {script.name!r} wrote under examples/: {written}"
     # A line of the log is the refusing entry, a tab and the kernel's envelope.
     envelopes = [
-        line.split("\t", 1)[1]
+        Envelope(line.split("\t", 1)[1])
         for line in (refusals.read_text(encoding="utf-8") if refusals.exists() else "").splitlines()
     ]
-    refused = [ErrorCode(json.loads(envelope)["code"]) for envelope in envelopes]
+    refused = [refused_code(envelope) for envelope in envelopes]
     assert refused == _STATED_REFUSALS.get(script, []), (
         f"example {script.name!r} was refused other than it states:\n" + "\n".join(envelopes)
     )
@@ -132,11 +132,11 @@ def test_demo_script_runs(script: Path, tmp_path: Path) -> None:
         f"example {script.name!r} swallowed an error "
         f"(exited 0 but printed 'ERROR —'):\n{combined[-2000:]}"
     )
-    summaries = re.findall(r"(\d+)/(\d+) tests passed", combined)
-    failed = [m for m in summaries if m[0] != m[1]]
+    summaries = list(re.finditer(r"(\d+)/(\d+) tests passed", combined))
+    failed = [summary[0] for summary in summaries if summary[1] != summary[2]]
     assert not failed, (
         f"example {script.name!r} self-test reported failures {failed} "
-        f"(all summaries: {summaries}):\n{combined[-2000:]}"
+        f"(all summaries: {[summary[0] for summary in summaries]}):\n{combined[-2000:]}"
     )
     # A script may declare its OWN semantic failure yet still exit 0 — e.g. the
     # four-tier equivalence proof printing "MISMATCH DETECTED", or an equivalence

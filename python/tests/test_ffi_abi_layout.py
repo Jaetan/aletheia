@@ -8,6 +8,7 @@ field moved on either side fails here rather than misreading across the ABI.
 """
 
 import ctypes
+import inspect
 import re
 from typing import NewType
 
@@ -84,10 +85,10 @@ def test_mirror_matches_header(name: str) -> None:
     mirror = _MIRRORS[name]
     assert ctypes.sizeof(mirror) == sizes[name]
     assert ctypes.alignment(mirror) == _header_alignments()[StructTag(name)]
-    actual: dict[str, int] = {
-        key: int(value.offset)
-        for key, value in vars(mirror).items()
-        if isinstance(value, ctypes.CField)
+    actual = {
+        member.name: member.offset
+        for member in filter(inspect.isdatadescriptor, vars(mirror).values())
+        if isinstance(member, ctypes.CField)
     }
     assert list(actual) == list(offsets[name])
     assert actual == offsets[name]

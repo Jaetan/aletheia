@@ -37,11 +37,12 @@ import itertools
 import json
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, TypedDict
+from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, TypedDict, cast
 
 import pytest
 from _bench_schema import BindingId, RowKey, SweepName, schema
 
+from tools._common import BindingName
 from tools.benchmark_budgets import (
     RUNNER_CLASSES,
     BudgetRecord,
@@ -58,7 +59,6 @@ from tools.benchmark_gate import (
     main,
 )
 from tools.benchmark_instructions import (
-    BindingName,
     FrameCount,
     InstructionCount,
     InstructionReport,
@@ -385,6 +385,20 @@ def test_budgets_calibrated_otherwise_ask_for_a_recalibration(
     assert named in captured.err
     assert "Recalibrate" in captured.err
     assert _LANE not in captured.out
+
+
+def test_budgets_of_another_shape_fail_naming_the_file_and_the_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[Prose]
+) -> None:
+    """A lane's rate that is no number leaves the check without budgets, so it fails saying so."""
+    counts = _one(_CPP, InstructionCount(100_000))
+    budgets = _budgets(counts)
+    budgets["lanes"][_CPP][_LANE]["fps_min"] = cast("FramesPerSecond", None)
+    assert _instructions(tmp_path, _report(counts), _report(counts), budgets) == 1
+    said = f"lanes.{_CPP}.{_LANE}.fps_min is not a number"
+    captured = capsys.readouterr()
+    assert captured.err == f"benchmark-gate: {tmp_path / 'instruction_budgets.json'}: {said}\n"
+    assert captured.out == ""
 
 
 @pytest.mark.parametrize(

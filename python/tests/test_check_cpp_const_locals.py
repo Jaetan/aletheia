@@ -21,6 +21,7 @@ import pytest
 from _executors import DrivenExecutor
 
 from tools import _clang_query as clang_query
+from tools import _documents
 from tools import check_cpp_const_locals as gate
 from tools._clang_query import CompileArg, Query, QueryOutput, UnitPath, translation_units
 from tools._common import RelPath, WorkerCount
@@ -608,6 +609,10 @@ class Finished(NamedTuple):
     stderr: Diagnostics
 
 
+# The overlay's key for whether a diagnostic names a file by its copy's path.
+_EXTERNAL_NAMES = _documents.DocumentText("use-external-names")
+
+
 class Overlay(NamedTuple):
     """What one syntax check handed the compiler: the overlay's fields and the copy it maps."""
 
@@ -634,10 +639,14 @@ def test_a_syntax_check_overlays_the_file_with_its_candidates_const(
     ) -> Finished:
         assert (cwd, capture_output, text, check) == (tmp_path, True, True, False)
         document = json.loads(Path(argv[-1]).read_text(encoding="utf-8"))
-        entry = document["roots"][0]
-        copy = FileText(Path(entry["contents"][0]["external-contents"]).read_text(encoding="utf-8"))
-        mapped = Path(entry["name"]) / entry["contents"][0]["name"]
-        seen.append(Overlay(document["use-external-names"], mapped, copy, argv[-2]))
+        root = ("roots", _documents.ItemPlace(0))
+        entry = (*root, "contents", _documents.ItemPlace(0))
+        contents = Path(_documents.text(document, *entry, "external-contents"))
+        copy = FileText(contents.read_text(encoding="utf-8"))
+        directory = Path(_documents.text(document, *root, "name"))
+        mapped = directory / _documents.text(document, *entry, "name")
+        external = _documents.table(document)[_EXTERNAL_NAMES] is not False
+        seen.append(Overlay(external, mapped, copy, argv[-2]))
         return Finished(ExitStatus(1), Diagnostics("an error\n"))
 
     monkeypatch.setattr(gate.subprocess, "run", run)

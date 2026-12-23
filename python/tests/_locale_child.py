@@ -14,11 +14,12 @@ from one that stopped early.
 from __future__ import annotations
 
 import argparse
-import json
 import locale
 import sys
 
-from aletheia import AletheiaClient, FFIBackend, ValidationError, from_decimal
+from _kernel_rows import Command, KernelMessage, kernel_reply, refusal
+
+from aletheia import AletheiaClient, ValidationError, from_decimal
 from aletheia.codes import ErrorCode
 from aletheia.common_types import ExitStatus, Prose
 
@@ -34,7 +35,10 @@ DBC_TEXT = (
 
 # A message whose type is the two characters "°C": the kernel echoes them
 # whole in its refusal, so non-ASCII text crosses the kernel both ways.
-RAW_COMMAND = b'{"type": "\xc2\xb0C"}'
+RAW_COMMAND = Command(b'{"type": "\xc2\xb0C"}')
+ECHO = refusal(
+    ErrorCode.DISPATCH_UNKNOWN_MESSAGE_TYPE, KernelMessage("unknown message type '°C'"), {}
+)
 
 
 def _failures() -> list[Prose]:
@@ -60,13 +64,8 @@ def _failures() -> list[Prose]:
             or "line 10, column 35 (code point 176)" not in response["message"]
         ):
             failures.append(Prose(f"parse_dbc_text answered the degree sign with {response}"))
-    backend = FFIBackend()
-    state = backend.init()
-    try:
-        echoed = json.loads(backend.process(state, RAW_COMMAND))
-    finally:
-        backend.close(state)
-    if echoed["message"] != "unknown message type '°C'":
+    echoed = kernel_reply(RAW_COMMAND)
+    if echoed != ECHO:
         failures.append(Prose(f"the degree sign came back as {echoed}"))
     return failures
 

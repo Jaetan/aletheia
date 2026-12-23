@@ -188,6 +188,14 @@ def _parse_manifests(bindings: Path) -> dict[str, list[dict[str, object]]] | int
     return cast("dict[str, list[dict[str, object]]]", expected)
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    sbom: Path | None
+    bindings: Path
+    parse_only: bool
+
+
 def main() -> int:
     """Check SBOM ↔ manifest coverage (dist mode) or parser health (parse-only)."""
     parser = argparse.ArgumentParser(
@@ -213,10 +221,8 @@ def main() -> int:
             "(PR runners have no dist tree)"
         ),
     )
-    args = parser.parse_args()
-    sbom_path = cast("Path | None", args.sbom)
-    bindings = cast("Path", args.bindings)
-    parse_only = bool(cast("bool", args.parse_only))
+    args = parser.parse_args(namespace=_Options())
+    sbom_path, bindings, parse_only = args.sbom, args.bindings, args.parse_only
     if (sbom_path is None) != parse_only:
         parser.error("exactly one mode: --sbom <file> (dist cross-check) or --parse-only")
 

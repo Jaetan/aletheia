@@ -41,7 +41,9 @@ from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, NotRequired, Typ
 
 from tools._branch_diff import branch_changes
 from tools._common import (
+    BindingOptions,
     CommandWord,
+    CompiledBinding,
     EnvName,
     EnvValue,
     ExecutorFactory,
@@ -68,14 +70,12 @@ PathText = NewType("PathText", str)
 ImportPath = NewType("ImportPath", str)
 EnvPair = NewType("EnvPair", str)
 type Environment = dict[EnvName, EnvValue]
-type Binding = Literal["go", "cpp", "rust"]
 type TestRunner = Literal["go", "catch", "rust"]
 type Verdict = Literal["passed", "failed", "ran none"]
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-BINDINGS: tuple[Binding, ...] = ("go", "cpp", "rust")
 _GATE = RelPath("tools/check_tests_alone.py")
-SCOPE_PATHS: dict[Binding, tuple[RelPath, ...]] = {
+SCOPE_PATHS: dict[CompiledBinding, tuple[RelPath, ...]] = {
     "go": (RelPath("go/"), _GATE),
     "cpp": (RelPath("cpp/"), _GATE),
     "rust": (RelPath("rust/"), _GATE),
@@ -159,7 +159,7 @@ class CannotCheckError(Exception):
     """The gate could not set up a run: a build failed or a binary listed no test."""
 
 
-def in_scope(binding: Binding, changes: list[RelPath] | None) -> bool:
+def in_scope(binding: CompiledBinding, changes: list[RelPath] | None) -> bool:
     """Whether the branch reaches ``binding``; no diff to read, or an empty one, does."""
     return not changes or any(path.startswith(SCOPE_PATHS[binding]) for path in changes)
 
@@ -320,7 +320,11 @@ def rust_suites(_scratch: Path) -> list[Suite]:
     return suites
 
 
-SUITES: dict[Binding, SuiteReader] = {"go": go_suites, "cpp": cpp_suites, "rust": rust_suites}
+SUITES: dict[CompiledBinding, SuiteReader] = {
+    "go": go_suites,
+    "cpp": cpp_suites,
+    "rust": rust_suites,
+}
 
 
 def verdict(ran: Ran) -> Verdict:
@@ -382,8 +386,8 @@ def main(
     argv: list[CommandWord] | None = None, executor: ExecutorFactory = ThreadPoolExecutor
 ) -> ExitStatus:
     """Run every test of the named binding alone where the branch reaches it."""
-    parser = binding_parser(BINDINGS, HelpText(__doc__ or ""))
-    binding = cast("Binding", parser.parse_args(argv).binding)
+    parser = binding_parser(HelpText(__doc__ or ""))
+    binding = parser.parse_args(argv, namespace=BindingOptions()).binding
     if not in_scope(binding, branch_changes(REPO_ROOT)):
         emit(f"check_tests_alone: no change on the branch reaches the {binding} binding")
         return ExitStatus(0)

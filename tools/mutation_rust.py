@@ -45,6 +45,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, TypedDict, cast
 
 from tools._common import WorkerCount, find_executable, run_capture, run_streaming, short_sha
+from tools._documents import (
+    DocumentShapeError,
+    DocumentText,
+    ItemPlace,
+    integer,
+    items,
+    table,
+    text,
+)
 from tools._resources import detect_cpus
 from tools.mutation_go import ShortSha
 from tools.mutation_report import (
@@ -61,6 +70,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from tools._common import ExecutorFactory
+    from tools._documents import Step, Value
     from tools.mutation_report import SurvivorKey
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -189,6 +199,31 @@ _OUTCOME_COUNTS: tuple[
 )
 
 
+def read_outcomes(document: Value) -> SweepOutcomes:
+    """Check what the lane reads of a parsed ``outcomes.json``, and return the document whole.
+
+    cargo-mutants writes more in it than the lane reads, and the merge writes
+    the lane's file from the shards' own, so no field is dropped.
+    """
+    for name in _OUTCOME_COUNTS:
+        _ = integer(document, name)
+    for place, outcome in enumerate(items(document, "outcomes")):
+        path = ("outcomes", ItemPlace(place))
+        _ = text(document, *path, "summary")
+        if table(outcome).get(DocumentText("scenario")) != "Baseline":
+            _check_mutant(document, *path, "scenario", "Mutant")
+    return cast("SweepOutcomes", document)
+
+
+def _check_mutant(document: Value, *mutant: Step) -> None:
+    """Refuse a mutant without the file, the name and the span that identify it."""
+    for field in ("file", "name"):
+        _ = text(document, *mutant, field)
+    for end in ("start", "end"):
+        for field in ("line", "column"):
+            _ = integer(document, *mutant, "span", end, field)
+
+
 # ``cargo mutants --version`` prints the tool's name and its version.
 _VERSION_RE = re.compile(r"cargo-mutants\s+(\d+\.\d+\.\d+)")
 # A mutant's name opens on its position, ``src/file.rs:LINE:COL: ``, and the
@@ -196,9 +231,9 @@ _VERSION_RE = re.compile(r"cargo-mutants\s+(\d+\.\d+\.\d+)")
 _POSITION_RE = re.compile(r"^[^:]+:\d+:\d+:\s*")
 
 
-def cargo_mutants_version(text: str) -> CargoMutantsVersion | None:
+def cargo_mutants_version(printed: str) -> CargoMutantsVersion | None:
     """Read the version out of ``cargo mutants --version``, or None where it is not one."""
-    match = _VERSION_RE.search(text)
+    match = _VERSION_RE.search(printed)
     return CargoMutantsVersion(match.group(1)) if match else None
 
 
@@ -485,6 +520,14 @@ def merge_shard_outcomes(
     return merged
 
 
+def _shard_outcomes(number: RustShard, path: Path) -> SweepOutcomes | Prose:
+    """Read one shard's ``outcomes.json``, or say what it does not hold."""
+    try:
+        return read_outcomes(json.loads(path.read_text(encoding="utf-8")))
+    except DocumentShapeError as refused:
+        return Prose(f"shard {number}'s outcomes: {refused}")
+
+
 def _merge_shards(
     artifact_dir: Path, numbers: tuple[RustShard, ...], listing: CargoListing, *, whole: bool
 ) -> SweepOutcomes | Prose:
@@ -498,7 +541,10 @@ def _merge_shards(
         path = shard_output(artifact_dir, number) / "mutants.out" / "outcomes.json"
         if not path.is_file():
             return Prose(f"shard {number} wrote no outcomes (see rust-shard-{number}.raw.txt)")
-        read.append(cast("SweepOutcomes", json.loads(path.read_text(encoding="utf-8"))))
+        outcomes = _shard_outcomes(RustShard(number), path)
+        if not isinstance(outcomes, dict):
+            return outcomes
+        read.append(outcomes)
     return merge_shard_outcomes(listed, read, whole=whole)
 
 
@@ -544,7 +590,10 @@ def _jobs_shards(jobs_dir: Path) -> list[SweepOutcomes] | Prose:
             return Prose(
                 f"{len(found)} copies of shard {number}'s outcomes under {jobs_dir}, wanted one"
             )
-        read.append(cast("SweepOutcomes", json.loads(found[0].read_text(encoding="utf-8"))))
+        outcomes = _shard_outcomes(RustShard(number), found[0])
+        if not isinstance(outcomes, dict):
+            return outcomes
+        read.append(outcomes)
     return read
 
 
@@ -669,5 +718,5 @@ def rust_survivor_rows(artifact_dir: Path) -> dict[SurvivorKey, int] | None:
     path = artifact_dir / OUTCOMES
     if not path.is_file():
         return None
-    outcomes = cast("Mapping[str, object]", json.loads(path.read_text(encoding="utf-8")))
+    outcomes = read_outcomes(json.loads(path.read_text(encoding="utf-8")))
     return outcomes_survivor_rows(outcomes, repo_line)

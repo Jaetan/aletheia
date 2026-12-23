@@ -161,6 +161,13 @@ def main() -> int:
     rc = subprocess.run(
         [sys.executable, "-m", "tools.run_ci", "--parallel"], cwd=repo_root, check=False
     ).returncode
+    # The runner exits 2 when it refuses before its first step: its reason is
+    # the last thing it printed.
+    if rc == 2:
+        sys.stderr.write(
+            "\\npre-push: the sweep refused to start (its reason is above), push refused.\\n"
+        )
+        return 1
     if rc != 0:
         sys.stderr.write(
             "\\npre-push: CI sweep failed — push refused.\\n"
@@ -175,8 +182,8 @@ def main() -> int:
     if subprocess.run(evidence, cwd=repo_root, check=False).returncode != 0:
         sys.stderr.write(
             "\\npre-push: the sweep passed on the working tree, which is not the tree\\n"
-            "pre-push: being pushed — push refused.  Commit or stash what differs,\\n"
-            "pre-push: and remove or ignore untracked files, then re-push.\\n"
+            "pre-push: being pushed, so the push is refused.  Commit or stash what differs,\\n"
+            "pre-push: then re-push.\\n"
         )
         return 1
 
@@ -547,7 +554,15 @@ def main() -> int:
             rc = subprocess.run(
                 [sys.executable, "-m", "tools.run_ci", "--fast"], cwd=root, check=False
             ).returncode
-            if rc != 0:
+            # The runner exits 2 when it refuses before its first step: its
+            # reason is the last thing it printed.
+            if rc == 2:
+                rc = 1
+                sys.stderr.write(
+                    "\\npre-commit: the gates refused to start (their reason is above), "
+                    "commit refused.\\n"
+                )
+            elif rc != 0:
                 sys.stderr.write(
                     "\\npre-commit: FAST static gates failed — commit refused.\\n"
                     "pre-commit: fix the reported format/lint/hygiene issues, or bypass "

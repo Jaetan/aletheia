@@ -30,7 +30,12 @@ import shutil
 import subprocess
 import sys
 from datetime import datetime
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, NewType
+
+from tools._documents import DocumentShapeError, ItemPlace, integer, items, text
+
+if TYPE_CHECKING:
+    from tools._documents import Value
 
 DEFAULT_REF = "refs/heads/main"
 KEEP_NEWEST = 2
@@ -119,6 +124,20 @@ def gh(args: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run([executable, *args], capture_output=True, text=True, check=False)
 
 
+def read_entries(document: Value) -> list[Entry]:
+    """Return the entries of a parsed listing, refusing one of another shape by its path."""
+    return [
+        Entry(
+            integer(document, place, "id"),
+            text(document, place, "key"),
+            text(document, place, "ref"),
+            integer(document, place, "sizeInBytes"),
+            text(document, place, "createdAt"),
+        )
+        for place in (ItemPlace(i) for i in range(len(items(document))))
+    ]
+
+
 def list_entries(ref: str | None) -> list[Entry]:
     """Every entry the repository holds, or every entry on one ref."""
     args = [
@@ -135,17 +154,11 @@ def list_entries(ref: str | None) -> list[Entry]:
     if proc.returncode != 0:
         msg = f"gh cache list failed (exit {proc.returncode}): {proc.stderr.strip()}"
         raise RuntimeError(msg)
-    rows = json.loads(proc.stdout)
-    return [
-        Entry(
-            int(row["id"]),
-            str(row["key"]),
-            str(row["ref"]),
-            int(row["sizeInBytes"]),
-            str(row["createdAt"]),
-        )
-        for row in rows
-    ]
+    try:
+        return read_entries(json.loads(proc.stdout))
+    except DocumentShapeError as refused:
+        msg = f"gh cache list: {refused}"
+        raise DocumentShapeError(msg) from refused
 
 
 def pull_states(numbers: set[int]) -> tuple[set[int], set[int]]:
@@ -192,6 +205,20 @@ def report(entries: list[Entry], planned: Plan, *, apply: bool) -> None:
     _ = sys.stdout.write(f"{before}; {going}, {after}\n")
 
 
+# A ref as GitHub names it (refs/heads/main), and a number of cache entries.
+GitRef = NewType("GitRef", str)
+EntryCount = NewType("EntryCount", int)
+
+
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    apply: bool
+    ref: GitRef | None
+    default_ref: GitRef
+    keep_newest: EntryCount
+
+
 def main(argv: list[str] | None = None) -> int:
     """Plan the prune from the live listing, print it, and apply it when asked."""
     parser = argparse.ArgumentParser(
@@ -215,9 +242,8 @@ def main(argv: list[str] | None = None) -> int:
         default=KEEP_NEWEST,
         help=f"entries kept under each commit-suffixed prefix on main (default {KEEP_NEWEST})",
     )
-    args = parser.parse_args(argv)
-    apply = bool(args.apply)
-    ref = str(args.ref) if args.ref else None
+    args = parser.parse_args(argv, namespace=_Options())
+    ref = args.ref or None
 
     try:
         entries = list_entries(ref)
@@ -235,11 +261,11 @@ def main(argv: list[str] | None = None) -> int:
             entries,
             open_pulls=open_pulls,
             unknown_pulls=unknown,
-            default_ref=str(args.default_ref),
-            keep_newest=int(args.keep_newest),
+            default_ref=args.default_ref,
+            keep_newest=args.keep_newest,
         )
-    report(entries, planned, apply=apply)
-    if not apply:
+    report(entries, planned, apply=args.apply)
+    if not args.apply:
         return 0
     return 1 if delete_entries(planned.delete) else 0
 

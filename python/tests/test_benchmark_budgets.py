@@ -21,13 +21,17 @@ import math
 from typing import TYPE_CHECKING
 
 import pytest
+from _planted_document import refusal_of
+from _repo_root import REPO_ROOT
 
+from tools._common import BindingName
+from tools._documents import ItemPlace, table
 from tools.benchmark_budgets import (
+    BUDGETS_PATH,
     BUS_FRAMES_PER_SECOND,
     RANKING_BINDING,
     RANKING_LANE,
     RUNNER_CLASSES,
-    BudgetRecord,
     BusName,
     CalibrationError,
     ClassRank,
@@ -37,10 +41,10 @@ from tools.benchmark_budgets import (
     calibrate,
     class_rank,
     main,
+    read_budgets,
     slowest_run,
 )
 from tools.benchmark_instructions import (
-    BindingName,
     CommandWord,
     FrameCount,
     InstructionCount,
@@ -54,6 +58,10 @@ from aletheia.common_types import Prose
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tools._documents import Step
+
+    from aletheia.types import JSONValue
 
 _CPP, _PYTHON = BindingName("cpp"), BindingName("python")
 _CLASSIC = LaneName("CAN 2.0B: Frame Building")
@@ -211,8 +219,9 @@ def test_main_writes_the_record_or_exits_1_naming_why(
         )
         == 0
     )
-    record: BudgetRecord = json.loads(out.read_text(encoding="utf-8"))
-    assert record["lanes"][_CPP][_CLASSIC] == {"instructions": 100_000, "fps_min": 9009}
+    record = json.loads(out.read_text(encoding="utf-8"))
+    lane = {_CLASSIC: {"instructions": 100_000, "fps_min": 9009}}
+    assert table(record, "lanes") == {_CPP: lane}
     other = tmp_path / "other"
     other.mkdir()
     elsewhere = _write_run(other, counts, {}, _UNRANKED)
@@ -298,6 +307,56 @@ def test_main_calibrates_from_the_slowest_of_the_runs_it_is_given(
     out = tmp_path / "budgets.json"
     words = [word for run in runs for word in ("--results-dir", str(run))]
     assert main([CommandWord(word) for word in (*words, "--out", str(out))]) == 0
-    record: BudgetRecord = json.loads(out.read_text(encoding="utf-8"))
+    record = read_budgets(json.loads(out.read_text(encoding="utf-8")))
     assert record["host"] == {ToolName("cpu"): RUNNER_CLASSES[1]}
     assert f"from {runs[1]}, a run on the {RUNNER_CLASSES[1]}" in capsys.readouterr().out
+
+
+_RECORD: JSONValue = {
+    "host": {"cpu": "a CPU"},
+    "toolchain": {"python": "3.14"},
+    "frames": [100],
+    "lanes": {"python": {"CAN-FD": {"instructions": 5, "fps_min": 1.5}}},
+    "limitations": {"python": ["CAN-FD"]},
+}
+
+
+@pytest.mark.parametrize(
+    ("path", "refusal"),
+    [
+        (("host",), Prose("host is not a mapping")),
+        (("host", "cpu"), Prose("host.cpu is not a string")),
+        (("toolchain",), Prose("toolchain is not a mapping")),
+        (("toolchain", "python"), Prose("toolchain.python is not a string")),
+        (("frames",), Prose("frames is not a list")),
+        (("frames", ItemPlace(0)), Prose("frames.0 is not a whole number")),
+        (("lanes",), Prose("lanes is not a mapping")),
+        (("lanes", "python"), Prose("lanes.python is not a mapping")),
+        (
+            ("lanes", "python", "CAN-FD", "instructions"),
+            Prose("lanes.python.CAN-FD.instructions is not a whole number"),
+        ),
+        (
+            ("lanes", "python", "CAN-FD", "fps_min"),
+            Prose("lanes.python.CAN-FD.fps_min is not a number"),
+        ),
+        (("limitations",), Prose("limitations is not a mapping")),
+        (("limitations", "python"), Prose("limitations.python is not a list")),
+        (
+            ("limitations", "python", ItemPlace(0)),
+            Prose("limitations.python.0 is not a string"),
+        ),
+    ],
+)
+def test_a_record_of_another_shape_is_refused_by_the_path(
+    path: tuple[Step, ...], refusal: Prose
+) -> None:
+    """A record reads back whole, and each level of it is held to its kind."""
+    assert read_budgets(_RECORD) == _RECORD
+    assert refusal_of(read_budgets, _RECORD, *path) == refusal
+
+
+def test_the_committed_budgets_read_back_whole() -> None:
+    """The reader drops no field of the record the gate holds each lane to."""
+    document = json.loads((REPO_ROOT / BUDGETS_PATH).read_text(encoding="utf-8"))
+    assert read_budgets(document) == document

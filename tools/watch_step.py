@@ -34,11 +34,17 @@ from tools._workflow_steps import ScriptText, declared_for
 _FAILED, _REFUSED = ProcessStatus(1), ProcessStatus(2)
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    script: Path
+
+
 def main(argv: list[CommandWord] | None = None) -> ProcessStatus:
     """Run the step script the command line names under the watchdog; return the step's status."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n", maxsplit=1)[0])
     _ = parser.add_argument("script", type=Path, help="the step's script, as GitHub wrote it")
-    script = Path(parser.parse_args(argv).script)
+    script = parser.parse_args(argv, namespace=_Options()).script
     declared = declared_for(ScriptText(script.read_text(encoding="utf-8")))
     if isinstance(declared, str):
         _ = sys.stderr.write(f"watch-step: {declared}\n")

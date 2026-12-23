@@ -71,12 +71,17 @@ def staged_manifest(text: ManifestText) -> ManifestText:
     return ManifestText("".join(kept))
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    manifest: Path
+
+
 def main(argv: list[CommandWord] | None = None) -> ExitStatus:
     """Rewrite the manifest named on the command line as the bundle ships it."""
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument("manifest", type=Path, help="the staged Cargo.toml, rewritten in place")
-    args = parser.parse_args(argv)
-    manifest = Path(args.manifest)
+    manifest = parser.parse_args(argv, namespace=_Options()).manifest
     try:
         text = ManifestText(manifest.read_text(encoding="utf-8"))
     except OSError as error:

@@ -301,6 +301,17 @@ on its search path.
 into the configured library path, or set `ALETHEIA_LIB` to the library's path.
 See [BUILDING.md § Python Can't Find Shared Library](../development/BUILDING.md#python-cant-find-shared-library).
 
+#### A damaged install config (Python)
+
+**Symptom:** Client construction or `aletheia.start_runtime` fails with
+`FFIError: aletheia._install_config names no library path.`
+
+**Cause:** `aletheia/_install_config.py`, the file an install writes to name
+the library, holds no `LIBRARY_PATH`, or one that is not a `Path`.
+
+**Action:** Run `cabal run shake -- install`, which writes the file again, or
+set `ALETHEIA_LIB` to the library's path, which is read before that file.
+
 #### A library at another ABI version (every binding)
 
 **Symptom:** Client construction, or the first rendered value, fails

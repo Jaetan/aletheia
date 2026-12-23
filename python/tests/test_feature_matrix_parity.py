@@ -21,6 +21,7 @@ See ``docs/FEATURE_MATRIX.yaml`` (authoritative) and ``PROJECT_STATUS.md`` for t
 
 from __future__ import annotations
 
+import functools
 import importlib
 from typing import cast
 
@@ -85,11 +86,7 @@ def _resolve(dotted_path: str) -> object:
     if module is None:
         msg = f"Could not import any prefix of {dotted_path!r}"
         raise ImportError(msg)
-    obj: object = module
-    for attr in parts[resolved_prefix_len:]:
-        next_obj: object = getattr(obj, attr)
-        obj = next_obj
-    return obj
+    return functools.reduce(getattr, parts[resolved_prefix_len:], module)
 
 
 def _get_str(mapping: dict[str, object], key: str) -> str | None:

@@ -13,7 +13,10 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from tools import mutation_cpp, mutation_run
+from tools._documents import DocumentShapeError
 from tools.mutation_cpp import cpp_survivor_rows, elements_survivor_rows
 from tools.mutation_cpp_elements import SourceLine
 from tools.mutation_cpp_legs import CPP_ELEMENTS_REPORT
@@ -29,8 +32,6 @@ from tools.mutation_report import (
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 _ROW: LedgerRow = {
     "mutator": "cxx_replace_scalar_call",
@@ -80,11 +81,23 @@ def test_a_written_report_reads_each_survivors_line_from_the_tree(
     source = tmp_path / "cpp/src/a.cpp"
     source.parent.mkdir(parents=True)
     _ = source.write_text("first\n    second;  \nthird\n", encoding="utf-8")
-    survivor = {"status": "Survived", "mutatorName": "m", "location": {"start": {"line": 2}}}
+    start = {"line": 2, "column": 5}
+    survivor = {"id": "1", "status": "Survived", "mutatorName": "m", "location": {"start": start}}
     report = {"files": {"/ci/tree/cpp/src/a.cpp": {"mutants": [survivor]}}}
     _ = (tmp_path / CPP_ELEMENTS_REPORT).write_text(json.dumps(report), encoding="utf-8")
     monkeypatch.setattr(mutation_cpp, "REPO_ROOT", tmp_path)
     assert cpp_survivor_rows(tmp_path) == {("m", "cpp/src/a.cpp", "second;"): 1}
+
+
+def test_a_written_report_of_another_shape_gives_no_rows_but_a_refusal(tmp_path: Path) -> None:
+    """A survivor without its identifier is not keyed on what is left of it."""
+    survivor = {"status": "Survived", "mutatorName": "m", "location": {"start": {"line": 2}}}
+    report = {"files": {"a.cpp": {"mutants": [survivor]}}}
+    _ = (tmp_path / CPP_ELEMENTS_REPORT).write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(
+        DocumentShapeError, match=r"^files\.a\.cpp\.mutants\.0\.id is not a string$"
+    ):
+        _ = cpp_survivor_rows(tmp_path)
 
 
 def test_ledger_round_trips_through_rows() -> None:

@@ -8,6 +8,7 @@ import ctypes
 from fractions import Fraction
 from typing import NewType, TypeGuard
 
+from aletheia.client._entries import EntryStatus
 from aletheia.client._ffi import (
     AletheiaDecimal,
     AletheiaText,
@@ -98,7 +99,8 @@ def from_decimal(s: str) -> Fraction:
     # every binding; every other ``str`` encodes as plain UTF-8.
     raw = s.encode(errors="surrogatepass")
     text = AletheiaText(raw, len(raw))
-    if lib.aletheia_parse_decimal(ctypes.byref(text), ctypes.byref(out)) != 0:
+    status = EntryStatus(lib.aletheia_parse_decimal(ctypes.byref(text), ctypes.byref(out)))
+    if status is EntryStatus.REFUSED:
         missing = Prose("aletheia_parse_decimal failed without an error")
         raise_entry_refusal(take_error_envelope(lib, out, missing), error=ValidationError)
     return decimal_value(out)
@@ -129,11 +131,11 @@ def parse_time_bound(s: TimeBoundText) -> Microseconds:
     out = AletheiaTimeBound()
     raw = s.encode(errors="surrogatepass")
     text = AletheiaText(raw, len(raw))
-    if lib.aletheia_parse_time_bound(ctypes.byref(text), ctypes.byref(out)) != 0:
+    status = EntryStatus(lib.aletheia_parse_time_bound(ctypes.byref(text), ctypes.byref(out)))
+    if status is EntryStatus.REFUSED:
         missing = Prose("aletheia_parse_time_bound failed without an error")
         raise_entry_refusal(take_error_envelope(lib, out, missing), error=ValidationError)
-    microseconds: Microseconds = out.microseconds
-    return microseconds
+    return out.microseconds
 
 
 def decimal_value(out: AletheiaDecimal) -> Fraction:
@@ -144,8 +146,7 @@ def decimal_value(out: AletheiaDecimal) -> Fraction:
     header reads one.
     """
     value = Fraction(uint128_value(out.value.numerator), uint128_value(out.value.denominator))
-    negative: int = out.value.negative
-    return -value if negative else value
+    return -value if out.value.negative else value
 
 
 def to_exact_fraction(value: int | Fraction) -> Fraction:

@@ -14,6 +14,7 @@ from tools.bundle_c_example import GUIDE
 from tools.check_fence_marks import (
     FenceLanguage,
     MarkdownText,
+    cfg_test_modules,
     harness_markdown_it,
     scan_file,
     scan_text,
@@ -262,6 +263,30 @@ def test_a_test_only_module_is_no_library_source() -> None:
     fence = SourceText("//! ```rust\n//! x\n//! ```\n")
     assert scan_file(RelPath("rust/src/tests.rs"), fence, owned)
     assert not scan_file(RelPath("rust/src/lib.rs"), fence, owned)
+
+
+def test_a_module_declared_under_cfg_test_owns_its_files() -> None:
+    """It owns its own file, its ``mod.rs`` and all beneath it, and no module declared plainly.
+
+    A module that ``client.rs`` declares stands under ``client/``, where one
+    that ``lib.rs`` declares stands beside it.
+    """
+    empty = SourceText("")
+    sources = {
+        RelPath("rust/src/lib.rs"): SourceText("#[cfg(test)]\nmod checks;\nmod client;\n"),
+        RelPath("rust/src/checks.rs"): empty,
+        RelPath("rust/src/checks/shapes.rs"): empty,
+        RelPath("rust/src/checks_shared.rs"): empty,
+        RelPath("rust/src/client.rs"): SourceText("#[cfg(test)]\npub(crate) mod doubles;\n"),
+        RelPath("rust/src/client/doubles/mod.rs"): empty,
+        RelPath("rust/src/client/wire.rs"): empty,
+        RelPath("rust/src/doubles.rs"): empty,
+    }
+    assert cfg_test_modules(sources) == {
+        RelPath("rust/src/checks.rs"),
+        RelPath("rust/src/checks/shapes.rs"),
+        RelPath("rust/src/client/doubles/mod.rs"),
+    }
 
 
 def test_a_docstring_fence_outside_the_package_is_refused() -> None:

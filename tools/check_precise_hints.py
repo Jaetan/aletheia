@@ -62,7 +62,7 @@ import re
 import sys
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple, NewType, cast
+from typing import NamedTuple, NewType
 
 from tools._common import RelPath, emit, git_ls_files, git_toplevel
 from tools._progress import reporting
@@ -127,13 +127,13 @@ class Observed(NamedTuple):
     faults: dict[RowKey, frozenset[Fault]]
 
 
-class _Arguments(NamedTuple):
+class _Arguments(argparse.Namespace):
     """The command line: another tree and its record, one file in place of it, whether to list."""
 
     root: Path | None
     record: Path | None
     file: Path | None
-    rel: RelPath | None
+    rel: PurePosixPath | None
     print_record: bool
 
 
@@ -522,21 +522,15 @@ def _parsed() -> _Arguments:
     _ = parser.add_argument("--root", type=Path, help="hold this tree, not the repository's")
     _ = parser.add_argument("--record", type=Path, help="the record --root's rows are held to")
     _ = parser.add_argument("--file", type=Path, help="read this file in place of the tree")
-    _ = parser.add_argument("--as", dest="rel", help="the repository path --file stands for")
+    _ = parser.add_argument(
+        "--as", dest="rel", type=PurePosixPath, help="the repository path --file stands for"
+    )
     _ = parser.add_argument(
         "--print-record",
         action="store_true",
         help="print the tree's rows as the record spells them",
     )
-    arguments = parser.parse_args()
-    rel = arguments.rel  # argparse hands the value over untyped; narrowed where it is read
-    return _Arguments(
-        cast("Path | None", arguments.root),
-        cast("Path | None", arguments.record),
-        cast("Path | None", arguments.file),
-        RelPath(PurePosixPath(rel).as_posix()) if isinstance(rel, str) else None,
-        cast("bool", arguments.print_record),
-    )
+    return parser.parse_args(namespace=_Arguments())
 
 
 def _observed_in_file(rel: RelPath, file: Path) -> Observed | Prose:
@@ -558,15 +552,15 @@ def main() -> ExitStatus:
         return UNREADABLE
     root = arguments.root.resolve() if arguments.root is not None else git_toplevel()
     record = arguments.record.resolve() if arguments.record is not None else RECORD
-    if arguments.file is not None and arguments.rel is None:
+    if arguments.file is None:
+        one = None
+        observed = observed_in_tree(root)
+    elif arguments.rel is None:
         emit("--file needs --as, the repository path it stands for")
         return UNREADABLE
-    one = arguments.rel if arguments.file is not None else None
-    observed = (
-        _observed_in_file(one, arguments.file)
-        if one is not None and arguments.file is not None
-        else observed_in_tree(root)
-    )
+    else:
+        one = RelPath(arguments.rel.as_posix())
+        observed = _observed_in_file(one, arguments.file)
     if isinstance(observed, str):
         emit(observed)
         return UNREADABLE

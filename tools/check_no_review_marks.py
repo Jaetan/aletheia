@@ -56,7 +56,6 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import cast
 
 from tools._common import (
     RelPath,
@@ -144,6 +143,12 @@ def check_tree(repo: Path = REPO) -> TreeScan:
     return scan_tracked_tree(repo, is_exempt, scan_text)
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    summary: bool
+
+
 def main(argv: list[str] | None = None, *, repo: Path = REPO) -> int:
     """Scan the tracked tree; 2 if a file was unreadable, 1 (listing the marks) if any, else 0."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -152,8 +157,7 @@ def main(argv: list[str] | None = None, *, repo: Path = REPO) -> int:
         action="store_true",
         help="print per-file hit counts (burn-down view) instead of every finding",
     )
-    args = parser.parse_args(argv)
-    summary = cast("bool", args.summary)
+    summary = parser.parse_args(argv, namespace=_Options()).summary
 
     scan = check_tree(repo)
     found = f"{len(scan.findings)} review-process mark(s):"

@@ -13,6 +13,7 @@ import json
 from typing import Final, NamedTuple, NewType
 
 import pytest
+from _dbc_helpers import DBCText
 from _kernel_rows import (
     CodePoint,
     Command,
@@ -29,8 +30,6 @@ from _kernel_rows import (
 from aletheia.codes import ErrorCode
 from aletheia.common_types import Prose
 
-# A DBC text, as a file holds it.
-DBCText = NewType("DBCText", str)
 # A signal name as a property spells it.
 SignalName = NewType("SignalName", str)
 

@@ -10,14 +10,16 @@ the process's start, the kernel's load and the lane's own setup are in both
 totals and cancel.  Every Python run compiles its modules afresh, so neither
 total reads bytecode the other wrote, and every run turns the GHC runtime's
 idle-time collector off, so no total rests on how long the process idled.
+Go's scheduler gets one processor: after a collection its background sweeper
+loops on a second one for as long as the machine's scheduling lets it.
 
 A count barely moves with the machine's speed or load: measured on one host,
 a Python lane repeats to within two instructions in 283,716 and a Go lane to
-within about 60 per operation, and three runs of one tree on three runner
-classes spread the widest lane, Go's CAN-FD signal extraction, by 1.76%.  The
-report records the toolchain the counts rest on, so
-``tools/benchmark_gate.py --bench instructions`` can refuse a comparison
-across toolchains by name.
+within about 180 per operation, and three runs of one tree on three runner
+classes, Go's scheduler on every processor, spread the widest lane, Go's
+CAN-FD signal extraction, by 1.76%.  The report records the toolchain the
+counts rest on, so ``tools/benchmark_gate.py --bench instructions`` can refuse
+a comparison across toolchains by name.
 
 Writes ``benchmarks/results/instructions.json``: the toolchain, the host it
 ran on (recorded, never compared), and ``{binding: {lane: instructions}}``.
@@ -38,7 +40,7 @@ from typing import TYPE_CHECKING, NamedTuple, NewType, TypedDict, cast
 
 import yaml
 
-from tools._common import COUNTED_RTS_OPTS, ExecutorFactory, WorkerCount, shim_ghc
+from tools._common import COUNTED_RTS_OPTS, BindingName, ExecutorFactory, WorkerCount, shim_ghc
 from tools._progress import ItemCount, counted, reporting
 from tools._resources import cpu_budget
 from tools.check_bench_schema import REPO, SCHEMA_PATH, Binding, bindings, lib_env
@@ -54,8 +56,6 @@ InstructionCount = NewType("InstructionCount", int)
 # number, counted from 1 in that order.
 LaneName = NewType("LaneName", str)
 LaneNumber = NewType("LaneNumber", int)
-# A binding as the schema names it.
-BindingName = NewType("BindingName", str)
 # How many frames one counted run drives through its lane.
 FrameCount = NewType("FrameCount", int)
 # A tool whose build the counts rest on, and the version it reports.
@@ -141,7 +141,7 @@ def run_argv(run: CountedRun) -> list[CommandWord]:
 
 def parse_total(log: RunText) -> InstructionCount:
     """Return the instruction total a valgrind log ends with, refusing a log without one."""
-    totals = _TOTAL.findall(log)
+    totals = [total[1] for total in _TOTAL.finditer(log)]
     if len(totals) != 1:
         message = f"valgrind's log holds {len(totals)} instruction totals, not one"
         raise CountError(message)
@@ -155,6 +155,7 @@ def count_run(run: CountedRun) -> InstructionCount:
         env = {
             **lib_env(),
             "ALETHEIA_RTS_OPTS": COUNTED_RTS_OPTS,
+            "GOMAXPROCS": "1",
             "PYTHONHASHSEED": "0",
             "PYTHONPYCACHEPREFIX": str(Path(scratch) / "pycache"),
         }
@@ -277,11 +278,17 @@ def report(
     }
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    out: Path
+
+
 def main() -> ExitStatus:
     """Count every lane of every built binding and write the report."""
     parser = argparse.ArgumentParser(description="Count each throughput lane's instructions")
     _ = parser.add_argument("--out", type=Path, default=RESULT_PATH, help="Report path")
-    out = cast("Path", parser.parse_args().out)
+    out = parser.parse_args(namespace=_Options()).out
     targets = bindings(built=True)
     missing = [binding.name for binding in targets if not binding.available]
     if missing:

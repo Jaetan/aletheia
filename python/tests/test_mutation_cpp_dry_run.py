@@ -25,7 +25,7 @@ import pytest
 from tools import mutation_cpp, mutation_cpp_config, mutation_cpp_dry_run, mutation_cpp_order
 from tools.mutation_cpp import CPP_LEG_REPORT_SUFFIXES
 from tools.mutation_cpp_legs import CPP_STAGE_ENV, CppLeg
-from tools.mutation_cpp_order import Listing
+from tools.mutation_cpp_order import CaseName, CatchTag, Listing
 
 from aletheia.common_types import Prose
 
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from _processes import CommandWord
 
     from tools.mutation_cpp import LegPaths
+    from tools.mutation_cpp_order import ListingDocument
 
 # A variable's name and its value in the environment a program is started under.
 EnvName = NewType("EnvName", str)
@@ -64,9 +65,15 @@ with open(base + ".env", "w") as out:
 
 # The tree's binary asked for its tests: one untagged test and then the costly
 # one, the tail the lane holds a binary to.
-_LISTING = json.dumps(
-    {"listings": {"tests": [{"name": "a", "tags": []}, {"name": "z", "tags": ["costly"]}]}}
-)
+_LISTED: ListingDocument = {
+    "listings": {
+        "tests": [
+            {"name": CaseName("a"), "tags": []},
+            {"name": CaseName("z"), "tags": [CatchTag("costly")]},
+        ]
+    }
+}
+_LISTING = json.dumps(_LISTED)
 
 
 @pytest.fixture(name="root")

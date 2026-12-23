@@ -36,12 +36,12 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NewType
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
     from concurrent.futures import Executor
     from typing import IO
 
@@ -54,6 +54,26 @@ RelPath = NewType("RelPath", str)
 
 # A gate's name as its messages print it, such as check-action-pins.
 GateName = NewType("GateName", str)
+# A binding's name, as the lanes, the records and the reports spell it: ``go``.
+BindingName = NewType("BindingName", str)
+
+# What a TOML document holds at a key, as tomllib hands it back: a string, a
+# number, a boolean, a date or time, an array or a table, nested without bound.
+TomlString = NewType("TomlString", str)
+TomlInteger = NewType("TomlInteger", int)
+TomlFloat = NewType("TomlFloat", float)
+type TomlValue = (
+    TomlString
+    | TomlInteger
+    | TomlFloat
+    | bool
+    | datetime
+    | date
+    | time
+    | list[TomlValue]
+    | dict[TomlString, TomlValue]
+)
+type TomlTable = dict[TomlString, TomlValue]
 
 # How many calls a pool may run at once.
 WorkerCount = NewType("WorkerCount", int)
@@ -71,6 +91,8 @@ EnvValue = NewType("EnvValue", str)
 CommandWord = NewType("CommandWord", str)
 # A command line's help text, as argparse prints it.
 HelpText = NewType("HelpText", str)
+# A line a command printed, with the end it printed.
+OutputLine = NewType("OutputLine", str)
 # An open file descriptor of this process; how long an interrupted command has before SIGKILL;
 # the status a process ended with.
 Descriptor = NewType("Descriptor", int)
@@ -224,12 +246,21 @@ def now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def binding_parser[B: str](
-    bindings: tuple[B, ...], description: HelpText
-) -> argparse.ArgumentParser:
-    """Return a gate's parser of ``--binding``, which refuses a binding not in ``bindings``."""
+# The bindings a compiler builds, one of which each run of a per-binding gate checks.
+type CompiledBinding = Literal["go", "cpp", "rust"]
+COMPILED_BINDINGS: tuple[CompiledBinding, ...] = ("go", "cpp", "rust")
+
+
+class BindingOptions(argparse.Namespace):
+    """What the command line of a per-binding gate asks for."""
+
+    binding: CompiledBinding
+
+
+def binding_parser(description: HelpText) -> argparse.ArgumentParser:
+    """Return a gate's parser of ``--binding``, which refuses any but a compiled binding."""
     parser = argparse.ArgumentParser(description=description)
-    _ = parser.add_argument("--binding", choices=bindings, required=True)
+    _ = parser.add_argument("--binding", choices=COMPILED_BINDINGS, required=True)
     return parser
 
 
@@ -260,7 +291,7 @@ _SHIM_COMPILER_LINES = {
 def _shim_compiler(field: ShimCompilerField) -> CommandWord:
     """Return the compiler the shim's project gives ``field``, raising unless one line gives it."""
     text = (Path(__file__).resolve().parents[1] / SHIM_PROJECT).read_text(encoding="utf-8")
-    found = _SHIM_COMPILER_LINES[field].findall(text)
+    found = [line[1] for line in _SHIM_COMPILER_LINES[field].finditer(text)]
     if len(found) != 1:
         message = f"{SHIM_PROJECT} names {len(found)} `{field}:` lines of its form, not one"
         raise RuntimeError(message)
@@ -293,6 +324,7 @@ def run_capture(
     cwd: Path | None = None,
     check: bool = False,
     env: SupportsItems[str, str] | None = None,
+    errors: Literal["strict", "surrogateescape"] = "strict",
 ) -> subprocess.CompletedProcess[str]:
     """Run ``cmd`` in text mode, capturing stdout and stderr.
 
@@ -301,10 +333,14 @@ def run_capture(
     replaces the whole environment, as ``subprocess.run`` does, so a caller
     adding one variable passes ``os.environ | {...}``.  It is read through its
     items alone, whose key is covariant where ``Mapping``'s is not, so an
-    environment keyed by ``EnvName`` passes as ``os.environ`` does.
+    environment keyed by ``EnvName`` passes as ``os.environ`` does.  ``errors``
+    says how a byte that is not UTF-8 reads: refused, or kept as a file name
+    keeps it, for a caller that reads paths.
     """
     variables = None if env is None else dict(env.items())
-    return subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, check=check, env=variables)
+    return subprocess.run(
+        cmd, capture_output=True, text=True, errors=errors, cwd=cwd, check=check, env=variables
+    )
 
 
 def run_guarded(
@@ -412,7 +448,7 @@ def run_streaming(
     child_env = (dict(env.items()) if env is not None else os.environ.copy()) | {
         "PYTHONUNBUFFERED": "1"
     }
-    lines: list[str] = []
+    lines: list[OutputLine] = []
     with subprocess.Popen(
         cmd,
         cwd=cwd,
@@ -422,12 +458,16 @@ def run_streaming(
         text=True,
         bufsize=1,
     ) as proc:
-        # proc.stdout is not None because stdout=PIPE was requested.
-        for line in proc.stdout:  # pyright: ignore[reportOptionalIterable]
+        for line in lines_of(proc.stdout):
             lines.append(line)
             _ = write_line(line)
         returncode = proc.wait()
     return subprocess.CompletedProcess(cmd, returncode, stdout="".join(lines), stderr="")
+
+
+def lines_of(output: Iterable[OutputLine] | None) -> Iterator[OutputLine]:
+    """Yield each line of a child's output pipe as it arrives; None is a child given no pipe."""
+    yield from output or ()
 
 
 def _emit_progress(line: str) -> None:

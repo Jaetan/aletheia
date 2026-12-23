@@ -53,8 +53,9 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, TypedDict, cast
 
+from tools._documents import DocumentShapeError
 from tools._progress import reporting
-from tools.benchmark_budgets import BUDGETS_PATH, budget_of, class_rank
+from tools.benchmark_budgets import BUDGETS_PATH, budget_of, class_rank, read_budgets
 from tools.benchmark_instructions import RESULT_PATH, ToolName
 
 from aletheia.common_types import ExitStatus, Prose
@@ -179,6 +180,15 @@ def _seconds(value: Seconds | None) -> Prose:
     return Prose("n/a s") if value is None else Prose(f"{value:.4f} s")
 
 
+def _size_of(row: _SweepRow, column: SizeColumn) -> PointSize | None:
+    """Return the size ``row`` states under ``column``, or None where it states none."""
+    match column:
+        case "messages":
+            return row.get("messages")
+        case "digits":
+            return row.get("digits")
+
+
 def _points(sweep: Sweep, rows: list[_SweepRow] | None) -> list[_Point] | Prose:
     """Read a sweep's points, or the reason they cannot be judged.
 
@@ -189,7 +199,7 @@ def _points(sweep: Sweep, rows: list[_SweepRow] | None) -> list[_Point] | Prose:
         return Prose(f"no {sweep.key} sweep")
     if len(rows) < len(("small", "large")):
         return Prose(f"{sweep.key} has {len(rows)} point(s), a doubling needs two")
-    sizes = [size for row in rows if (size := row.get(sweep.size)) is not None]
+    sizes = [size for row in rows if (size := _size_of(row, sweep.size)) is not None]
     if len(sizes) < len(rows) or any(
         large != 2 * small for small, large in itertools.pairwise(sizes)
     ):
@@ -400,7 +410,7 @@ def _budget_failures(budgets: BudgetRecord, measured: InstructionReport) -> list
 def _read_records(
     measured_path: Path, counts_path: Path, budgets_path: Path
 ) -> tuple[InstructionReport, InstructionReport, BudgetRecord] | None:
-    """Answer the run's report, the committed counts and the budgets, or None, naming the absent."""
+    """Answer the run's report, the committed counts and the budgets, or None, saying why."""
     if not measured_path.is_file():
         _fail(f"benchmark-gate: no instruction report at {measured_path}")
         return None
@@ -418,7 +428,11 @@ def _read_records(
         )
         return None
     committed = cast("InstructionReport", json.loads(counts_path.read_text(encoding="utf-8")))
-    budgets = cast("BudgetRecord", json.loads(budgets_path.read_text(encoding="utf-8")))
+    try:
+        budgets = read_budgets(json.loads(budgets_path.read_text(encoding="utf-8")))
+    except DocumentShapeError as refused:
+        _fail(f"benchmark-gate: {budgets_path}: {refused}")
+        return None
     return measured, committed, budgets
 
 
@@ -500,8 +514,17 @@ def _check_instructions(measured_path: Path, counts_path: Path, budgets_path: Pa
 type Check = Literal["scaling", "instructions"]
 
 
-def _parse_args(argv: list[str] | None) -> tuple[Check, Path, Path, Path]:
-    """Parse CLI args into (bench, results_dir, counts, budgets)."""
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    bench: Check
+    results_dir: Path
+    counts: Path
+    budgets: Path
+
+
+def _parse_args(argv: list[str] | None) -> _Options:
+    """Read the command line."""
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument(
         "--bench", choices=("scaling", "instructions"), required=True, help="The check to run."
@@ -524,21 +547,15 @@ def _parse_args(argv: list[str] | None) -> tuple[Check, Path, Path, Path]:
         default=BUDGETS_PATH,
         help="The lanes' budgets (default: benchmarks/instruction_budgets.json).",
     )
-    args = parser.parse_args(argv)
-    return (
-        cast("Check", args.bench),
-        cast("Path", args.results_dir),
-        cast("Path", args.counts),
-        cast("Path", args.budgets),
-    )
+    return parser.parse_args(argv, namespace=_Options())
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run the check ``--bench`` names; return the exit code."""
-    bench, results_dir, counts_path, budgets_path = _parse_args(argv)
-    if bench == "scaling":
-        return _check_scaling(results_dir, MAX_ALLOCATION_DOUBLING)
-    return _check_instructions(results_dir / RESULT_PATH.name, counts_path, budgets_path)
+    args = _parse_args(argv)
+    if args.bench == "scaling":
+        return _check_scaling(args.results_dir, MAX_ALLOCATION_DOUBLING)
+    return _check_instructions(args.results_dir / RESULT_PATH.name, args.counts, args.budgets)
 
 
 if __name__ == "__main__":

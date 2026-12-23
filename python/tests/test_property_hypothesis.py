@@ -271,10 +271,9 @@ def test_fraction_round_trips_through_json(numerator: int, denominator: int) -> 
     """
     original = Fraction(numerator, denominator)
     wire = {"numerator": original.numerator, "denominator": original.denominator}
-    encoded = dump_json(wire)
-    decoded = json.loads(encoded)
-    reconstructed = Fraction(decoded["numerator"], decoded["denominator"])
-    assert reconstructed == original
+    decoded = json.loads(dump_json(wire))
+    assert decoded == wire
+    assert read_rational(decoded, _PLACE) == original
 
 
 @seed(PROPERTY_SEED)

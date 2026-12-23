@@ -349,6 +349,15 @@ def _last_lines(log: Prose) -> Prose:
     return Prose("\n".join(log.splitlines()[-LOG_TAIL_LINES:]))
 
 
+class _Options(argparse.Namespace):
+    """The one face the command line asks for."""
+
+    census: bool
+    compare: Path | None
+    slices: bool
+    sweeps: bool
+
+
 def main() -> ExitStatus:
     """Record the whole tree's census, or hold the slices to it, when the branch moves a pin."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -374,17 +383,17 @@ def main() -> ExitStatus:
         action="store_true",
         help="hold each slice's sweep report beside this commit's to a dry run of its build",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(namespace=_Options())
     repo_root = git_toplevel()
     if not gate_runs(PinGate.CPP_SLICES_CENSUS, repo_root):
         return ExitStatus(0)
+    if args.compare is not None:
+        return compare(args.compare)
     if args.census:
         return census()
     if args.slices:
         return dry_run_slices()
-    if args.sweeps:
-        return sweeps()
-    return compare(cast("Path", args.compare))
+    return sweeps()
 
 
 if __name__ == "__main__":

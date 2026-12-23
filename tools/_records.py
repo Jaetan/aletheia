@@ -29,7 +29,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 from tools._common import EnvName, EnvValue, emit, git_toplevel
 
@@ -93,6 +93,12 @@ def probe_records(repo: Path, environ: Mapping[EnvName, EnvValue]) -> Path:
     return records_dir(repo, environ) / _PROBES / repo.name
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    what: _Word | None
+
+
 def main() -> ExitStatus:
     """Print the records directory of the checkout this runs in, or its probe records folder."""
     parser = argparse.ArgumentParser(description="Print where this checkout's run records live.")
@@ -102,7 +108,7 @@ def main() -> ExitStatus:
         choices=(_PROBES,),
         help="probes: print the folder this checkout's probe runs keep their record in",
     )
-    what = cast("_Word | None", parser.parse_args().what)
+    what = parser.parse_args(namespace=_Options()).what
     name = records_dir if what is None else probe_records
     try:
         place = name(git_toplevel(Path.cwd()), environment())

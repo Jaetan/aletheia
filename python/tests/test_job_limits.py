@@ -12,7 +12,7 @@ needs, and fails unless each of them succeeded.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 from _workflows import (
@@ -47,13 +47,10 @@ def test_every_job_that_runs_steps_ends_inside_the_limit() -> None:
     assert not over, f"jobs with no limit of at most {LIMIT_MINUTES} minutes: {over}"
 
 
-def _required_jobs() -> list[WorkflowJob]:
-    """Every job reporting a context the ruleset requires."""
-    return [
-        entry
-        for entry in whole_jobs()
-        if reported_names(entry.job_id, entry.job) & REQUIRED_CONTEXTS
-    ]
+# Every job reporting a context the ruleset requires.
+_REQUIRED_JOBS: Final = [
+    entry for entry in whole_jobs() if reported_names(entry.job_id, entry.job) & REQUIRED_CONTEXTS
+]
 
 
 def _fails_unless_succeeded(step: Step, needed: JobId) -> bool:
@@ -70,13 +67,13 @@ def test_every_required_context_is_one_job_s() -> None:
     """Each required name is reported by exactly one job, so there is something to hold."""
     reported = [
         name
-        for entry in _required_jobs()
+        for entry in _REQUIRED_JOBS
         for name in reported_names(entry.job_id, entry.job) & REQUIRED_CONTEXTS
     ]
     assert sorted(reported) == sorted(REQUIRED_CONTEXTS)
 
 
-@pytest.mark.parametrize("entry", _required_jobs(), ids=lambda entry: entry.label)
+@pytest.mark.parametrize("entry", _REQUIRED_JOBS, ids=[entry.label for entry in _REQUIRED_JOBS])
 def test_a_required_check_runs_and_fails_unless_every_job_it_needs_succeeded(
     entry: WorkflowJob,
 ) -> None:
@@ -101,7 +98,7 @@ def test_a_required_check_runs_and_fails_unless_every_job_it_needs_succeeded(
 
 def test_the_required_checks_that_need_a_job_are_the_ones_held() -> None:
     """The parametrized test above passes a job needing none, so the others are named here."""
-    waiting = {entry.label for entry in _required_jobs() if needed_by(entry.job)}
+    waiting = {entry.label for entry in _REQUIRED_JOBS if needed_by(entry.job)}
     assert waiting == {
         JobName("pr-full-ci.yml:all-gates"),
         JobName("pr-heavy-lanes.yml:mutation"),

@@ -22,6 +22,7 @@ from tools._ci_steps import register_all_steps
 from tools._common import (
     BUILD_STEP,
     CARGO_TEST_BUILD_STEP,
+    COMPILED_BINDINGS,
     CPP_BUILD_STEP,
     EXCEL_CARGO_TEST_BUILD_STEP,
     CommandWord,
@@ -59,7 +60,7 @@ def _suite(runner: check_tests_alone.TestRunner) -> Suite:
 
 def test_a_branch_reaches_a_binding_by_its_tree_or_the_gate() -> None:
     """A binding's own tree or the gate reaches it; a document, or another binding, does not."""
-    for binding in check_tests_alone.BINDINGS:
+    for binding in COMPILED_BINDINGS:
         assert in_scope(binding, None)
         assert in_scope(binding, [])
         assert in_scope(binding, [RelPath("tools/check_tests_alone.py")])
@@ -186,7 +187,7 @@ def test_the_status_says_passed_failed_or_could_not_check(
 def test_a_branch_reaching_no_binding_runs_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     """Out of scope, the gate says so and exits 0 without building a binary."""
     monkeypatch.setattr(check_tests_alone, "branch_changes", _changes_elsewhere)
-    for binding in check_tests_alone.BINDINGS:
+    for binding in COMPILED_BINDINGS:
         monkeypatch.setitem(check_tests_alone.SUITES, binding, _cannot_read)
         assert check_tests_alone.main([CommandWord("--binding"), CommandWord(binding)]) == 0
 
@@ -210,8 +211,9 @@ def test_every_sweep_runs_each_binding_s_tests_alone_in_its_lane(tmp_path: Path)
 
 def test_a_binding_gate_takes_the_binding_named_and_refuses_another() -> None:
     """``--binding`` names one of the gate's bindings; argparse refuses any other, exiting 2."""
-    parser = binding_parser(check_tests_alone.BINDINGS, HelpText(""))
-    assert parser.parse_args([CommandWord("--binding"), CommandWord("rust")]).binding == "rust"
+    parser = binding_parser(HelpText(""))
+    taken = parser.parse_args([CommandWord("--binding"), CommandWord("rust")])
+    assert vars(taken) == {"binding": "rust"}
     with pytest.raises(SystemExit) as refused:
         _ = parser.parse_args([CommandWord("--binding"), CommandWord("java")])
     assert refused.value.code == 2

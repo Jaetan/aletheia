@@ -9,14 +9,11 @@ written in another order, width or sign reads as a different number here.
 
 import struct
 from fractions import Fraction
-from typing import NamedTuple, NewType
+from typing import NamedTuple
 
 import pytest
 
-from aletheia.client._ffi import AletheiaRational, Word, wire_rational, wire_rationals
-
-# A rational's sign byte: 1 when it is negative, 0 otherwise.
-SignByte = NewType("SignByte", int)
+from aletheia.client._ffi import AletheiaRational, SignByte, Word, wire_rational, wire_rationals
 
 _WORD = 2**64
 
@@ -65,8 +62,7 @@ def test_one_rational_reads_back_as_its_magnitudes_and_sign(value: Fraction) -> 
 
 def test_an_array_holds_each_rational_at_its_place() -> None:
     """Every rational of an array reads back at its own index, in the order given."""
-    rows = wire_rationals(_EDGES)
-    assert len(rows) == len(_EDGES)
+    rows: list[AletheiaRational] = list(wire_rationals(_EDGES))
     assert [_fields(row) for row in rows] == [_expected(value) for value in _EDGES]
 
 

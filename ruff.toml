@@ -55,6 +55,13 @@ ignore = [
 # should catch.  Earning this across the tree is the relative-imports cleanup.
 ban-relative-imports = "all"
 
+[lint.flake8-type-checking]
+# A program's class of options, a subclass of argparse.Namespace, has its
+# annotations read at run time: test_runnable_files_parse_their_arguments.py
+# holds each field's type to what the parser gives.  An import such an
+# annotation uses therefore stays outside the `if TYPE_CHECKING:` block.
+runtime-evaluated-base-classes = ["argparse.Namespace"]
+
 [lint.isort]
 # Classify every package under python/ as first-party by name, so ruff's
 # import-sorter (I001) groups it in the first-party block — matching pylint's

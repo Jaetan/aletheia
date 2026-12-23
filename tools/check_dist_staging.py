@@ -446,7 +446,8 @@ def parse_c_recipe(program: ShakeSource) -> tuple[Prose, ...] | None:
         )
         raise DistStagingError(message)
     return tuple(
-        Prose(_ESCAPE_RE.sub(r"\1", literal[1:-1])) for literal in _RECIPE_LITERAL_RE.findall(block)
+        Prose(_ESCAPE_RE.sub(r"\1", literal[0][1:-1]))
+        for literal in _RECIPE_LITERAL_RE.finditer(block)
     )
 
 
@@ -529,6 +530,15 @@ def _resolve_fish(*, require_fish: bool) -> str | None:
     return None
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    build_root: Path
+    repo_root: Path
+    require_fish: bool
+    guide: Path | None
+
+
 def main() -> int:
     """Check every dist staging input; report each broken one with a remedy."""
     parser = argparse.ArgumentParser(
@@ -554,10 +564,9 @@ def main() -> int:
         default=None,
         help=f"the guide whose C recipe the dist rule prints (default: {GUIDE} of --repo-root)",
     )
-    args = parser.parse_args()
-    build_root: Path = args.build_root
-    repo_root: Path = args.repo_root
-    guide: Path = repo_root / GUIDE if args.guide is None else args.guide
+    args = parser.parse_args(namespace=_Options())
+    build_root, repo_root = args.build_root, args.repo_root
+    guide = repo_root / GUIDE if args.guide is None else args.guide
 
     try:
         program = _read_build_program(build_root)

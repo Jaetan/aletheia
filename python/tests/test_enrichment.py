@@ -19,7 +19,7 @@ from aletheia.client._enrichment import (
 )
 from aletheia.client._helpers.reply_shape import ReplyPath, read_rational
 from aletheia.dsl import Signal
-from aletheia.types import JSONValue
+from aletheia.types import JSONValue, is_str_dict
 
 if TYPE_CHECKING:
     from aletheia.common_types import Prose
@@ -51,13 +51,20 @@ _RATIONAL_FIELDS: Final = frozenset(
 )
 
 
-def _rationals_read(node: dict[WireField, WireTree]) -> dict[WireField, WireTree]:
-    """Return a decoded JSON object with a predicate's rational fields read as Fractions."""
-    if not isinstance(node.get(WireField("predicate")), str):
-        return node
+def _rationals_read(value: JSONValue) -> WireTree:
+    """Return a decoded JSON value with every predicate's rational fields read as Fractions."""
+    if isinstance(value, list):
+        return [_rationals_read(item) for item in value]
+    if not is_str_dict(value):
+        return value
+    rational = (
+        _RATIONAL_FIELDS if isinstance(value.get("predicate"), str) else frozenset[WireField]()
+    )
     return {
-        key: read_rational(cast("JSONValue", v), ReplyPath(key)) if key in _RATIONAL_FIELDS else v
-        for key, v in node.items()
+        WireField(key): read_rational(item, ReplyPath(key))
+        if key in rational
+        else _rationals_read(item)
+        for key, item in value.items()
     }
 
 
@@ -226,7 +233,7 @@ class TestFormatPredicate:
         contract = cast(
             "FormulaRendering", yaml.safe_load(_RENDERING_CONTRACT.read_text(encoding="utf-8"))
         )
-        formula: WireTree = json.loads(contract["wire"], object_hook=_rationals_read)
+        formula = _rationals_read(json.loads(contract["wire"]))
         assert format_formula(cast("LTLFormula", formula)) == contract["rendering"]
 
 

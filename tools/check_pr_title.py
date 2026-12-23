@@ -176,14 +176,20 @@ def entry_verdict(title: Prose, read: Subject, branch: Branch) -> ExitStatus:
     return ExitStatus(0)
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    title: Prose
+    base: Revision
+
+
 def main() -> ExitStatus:
     """Fail on a refused or mislabelled title, one off the branch's release, or an entry amiss."""
     ap = argparse.ArgumentParser(description=DESCRIPTION)
     _ = ap.add_argument("title", help="the pull request's title")
     _ = ap.add_argument("base", nargs="?", default="main", help="comparison ref (default: main)")
-    arguments = ap.parse_args()
-    title = Prose(str(arguments.title))
-    base = Revision(str(arguments.base))
+    arguments = ap.parse_args(namespace=_Options())
+    title, base = arguments.title, arguments.base
 
     read = parse(title)
     if isinstance(read, Refusal):

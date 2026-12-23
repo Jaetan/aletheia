@@ -32,9 +32,17 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import pytest
+from _residency_child import read_report
+
+from aletheia.common_types import Prose
+
+if TYPE_CHECKING:
+    from _residency_child import ResidencyReport
+
+    from aletheia.types import JSONValue
 
 _CHILD: Final = Path(__file__).parent / "_residency_child.py"
 
@@ -52,7 +60,7 @@ _CASES: Final = [
 ]
 
 
-def _run_child(shape: str, frames: int) -> dict[str, float]:
+def _run_child(shape: str, frames: int) -> ResidencyReport:
     """Run one streaming session in a fresh interpreter; return its report."""
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
@@ -67,8 +75,24 @@ def _run_child(shape: str, frames: int) -> dict[str, float]:
         f"residency child failed ({completed.returncode})\n"
         f"stdout: {completed.stdout}\nstderr: {completed.stderr}"
     )
-    report: dict[str, float] = json.loads(completed.stdout)
-    return report
+    return read_report(json.loads(completed.stdout))
+
+
+@pytest.mark.parametrize("field", ["shape", "frames", "baseline_kib", "peak_kib", "growth_kib"])
+def test_a_report_of_another_shape_is_refused(field: Prose) -> None:
+    """The child's report reads back whole, and one with any field of another kind is refused."""
+    report: dict[Prose, JSONValue] = {
+        Prose("shape"): "empty-message",
+        Prose("frames"): 2,
+        Prose("baseline_kib"): 30,
+        Prose("peak_kib"): 34,
+        Prose("growth_kib"): 4,
+    }
+    assert read_report({**report}) == report
+    report[field] = None
+    with pytest.raises(ValueError, match=r"^not a residency report: ") as excinfo:
+        _ = read_report({**report})
+    assert str(excinfo.value) == f"not a residency report: {report}"
 
 
 @pytest.mark.parametrize(("shape", "frames"), _CASES)

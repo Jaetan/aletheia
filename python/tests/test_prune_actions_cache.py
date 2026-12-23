@@ -17,11 +17,17 @@ import json
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
+import pytest
+from _planted_document import refusal_of
+
 from tools import prune_actions_cache as prune
+from tools._documents import ItemPlace
 from tools.prune_actions_cache import Entry
 
+from aletheia.common_types import Prose
+
 if TYPE_CHECKING:
-    import pytest
+    from tools._documents import Step
 
 _SHA_A = "a" * 40
 _SHA_B = "b" * 40
@@ -231,6 +237,16 @@ def test_a_ref_given_on_the_command_line_is_pruned_whole_without_a_state_lookup(
     assert not any(call[:2] == ["pr", "view"] for call in calls.made)
 
 
+def test_an_empty_ref_is_no_ref(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unset variable gives an empty ref, which would list every entry and prune them all."""
+    rows = [_row(1, "k", "refs/pull/10/merge"), _row(2, "k", "refs/pull/11/merge")]
+    calls = _install_gh(monkeypatch, rows, {"10": "OPEN", "11": "MERGED"})
+    assert prune.main(["--apply", "--ref", ""]) == 0
+    assert calls.deleted == ["2"]
+    listing = next(call for call in calls.made if call[:2] == ["cache", "list"])
+    assert "--ref" not in listing
+
+
 def test_a_failed_deletion_is_the_exit_status(monkeypatch: pytest.MonkeyPatch) -> None:
     """A prune that could not delete what it planned says so to the caller."""
     _ = _install_gh(monkeypatch, [_row(1, "k", "refs/pull/10/merge")], {"10": "MERGED"})
@@ -243,6 +259,39 @@ def test_a_failed_deletion_is_the_exit_status(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(prune, "gh", failing)
     assert prune.main(["--apply"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "refusal"),
+    [
+        ((), Prose("the document is not a list")),
+        ((ItemPlace(1), "id"), Prose("1.id is not a whole number")),
+        ((ItemPlace(1), "key"), Prose("1.key is not a string")),
+        ((ItemPlace(1), "ref"), Prose("1.ref is not a string")),
+        ((ItemPlace(1), "sizeInBytes"), Prose("1.sizeInBytes is not a whole number")),
+        ((ItemPlace(1), "createdAt"), Prose("1.createdAt is not a string")),
+    ],
+)
+def test_a_listing_of_another_shape_is_refused_by_the_path(
+    path: tuple[Step, ...], refusal: Prose
+) -> None:
+    """Each field the plan rests on is held to its kind, and a listing that reads is its entries."""
+    rows = [_row(1, "k", "refs/pull/10/merge"), _row(2, "k2", _MAIN)]
+    document = json.loads(json.dumps(rows))
+    assert prune.read_entries(document) == [_entry(1, "k", "refs/pull/10/merge"), _entry(2, "k2")]
+    assert refusal_of(prune.read_entries, document, *path) == refusal
+
+
+def test_a_listing_that_does_not_read_is_a_usage_exit_and_deletes_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[Prose]
+) -> None:
+    """An entry without its size is no entry to plan over, and the refusal says where it is."""
+    row = _row(1, "k", "refs/pull/10/merge")
+    del row["sizeInBytes"]
+    calls = _install_gh(monkeypatch, [row], {"10": "MERGED"})
+    assert prune.main(["--apply"]) == 2
+    assert capsys.readouterr().err == "gh cache list: 0.sizeInBytes is not a whole number\n"
+    assert calls.deleted == []
 
 
 def test_a_listing_that_fails_is_a_usage_exit_and_deletes_nothing(

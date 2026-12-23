@@ -35,11 +35,13 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import Literal, NamedTuple, NewType, cast
+from typing import NamedTuple, NewType
 
 from tools._branch_diff import branch_changes
 from tools._common import (
+    BindingOptions,
     CommandWord,
+    CompiledBinding,
     HelpText,
     RelPath,
     binding_parser,
@@ -62,8 +64,6 @@ from aletheia.common_types import ExitStatus, Prose
 GoModule = NewType("GoModule", str)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-type Binding = Literal["go", "cpp", "rust"]
-BINDINGS: tuple[Binding, ...] = ("go", "cpp", "rust")
 
 # What each binding's consumer build reads besides the gate itself.
 _COMMON_SCOPE = (
@@ -71,7 +71,7 @@ _COMMON_SCOPE = (
     RelPath("tools/bundle_validate.py"),
     RelPath("tools/_ci_consumer_steps.py"),
 )
-SCOPE_PATHS: dict[Binding, tuple[RelPath, ...]] = {
+SCOPE_PATHS: dict[CompiledBinding, tuple[RelPath, ...]] = {
     "go": (RelPath("go/"), RelPath("tools/bundle_validation/consumer_go/"), *_COMMON_SCOPE),
     "cpp": (
         RelPath("cpp/include/"),
@@ -98,7 +98,7 @@ class Step(NamedTuple):
     cwd: Path
 
 
-def in_scope(binding: Binding, changes: list[RelPath] | None) -> bool:
+def in_scope(binding: CompiledBinding, changes: list[RelPath] | None) -> bool:
     """Whether the branch reaches ``binding``'s consumer; no diff to read, or an empty one, does."""
     return not changes or any(path.startswith(SCOPE_PATHS[binding]) for path in changes)
 
@@ -110,7 +110,8 @@ def _words(*parts: Path | CommandWord) -> list[CommandWord]:
 
 def go_module() -> GoModule:
     """Return the module path ``go/go.mod`` declares."""
-    found = GO_MODULE_LINE.findall((REPO_ROOT / "go" / "go.mod").read_text(encoding="utf-8"))
+    go_mod = (REPO_ROOT / "go" / "go.mod").read_text(encoding="utf-8")
+    found = [module[1] for module in GO_MODULE_LINE.finditer(go_mod)]
     if len(found) != 1:
         message = f"go/go.mod declares {len(found)} module paths, not one"
         raise RuntimeError(message)
@@ -199,8 +200,8 @@ _STEPS = {"go": go_steps, "cpp": cpp_steps, "rust": rust_steps}
 
 def main(argv: list[CommandWord] | None = None) -> ExitStatus:
     """Build the named binding's consumer against the tree where the branch reaches it."""
-    parser = binding_parser(BINDINGS, HelpText(__doc__ or ""))
-    binding = cast("Binding", parser.parse_args(argv).binding)
+    parser = binding_parser(HelpText(__doc__ or ""))
+    binding = parser.parse_args(argv, namespace=BindingOptions()).binding
     if not in_scope(binding, branch_changes(REPO_ROOT)):
         emit(f"check_bundle_consumers: no change on the branch reaches the {binding} consumer")
         return ExitStatus(0)

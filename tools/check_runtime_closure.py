@@ -70,6 +70,14 @@ def compare(current: list[str], pinned: list[str]) -> tuple[list[str], list[str]
     return sorted(cur - pin), sorted(pin - cur)
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    update: bool
+    cabal: Path
+    snapshot: Path
+
+
 def main() -> int:
     """Diff the generated closure against the snapshot; ``--update`` rewrites it."""
     ap = argparse.ArgumentParser(description="Pin the runtime .so closure to a reviewed snapshot.")
@@ -80,7 +88,7 @@ def main() -> int:
     _ = ap.add_argument(
         "--snapshot", type=Path, default=SNAPSHOT_DEFAULT, help="snapshot file (test seam)"
     )
-    args = ap.parse_args()
+    args = ap.parse_args(namespace=_Options())
 
     try:
         cabal_text = args.cabal.read_text(encoding="utf-8")

@@ -453,9 +453,11 @@ the tree committing all of it makes) into its log's header, and again into
 its summary after measuring it a second time.  The hook asks
 `tools/sweep_evidence.py` whether the commit each pushed ref names has a
 passing full sweep of its exact tree on record, and allows the push at once
-when it has.  A sweep records no tree when it runs beside an untracked file
-git does not ignore, when it is a subset (`--fast` or `--lanes`), or when the
-tree moved while it ran.  When no record exists the hook runs the sweep
+when it has.  A sweep records no tree when it is a subset (`--fast` or
+`--lanes`), when the tree moved while it ran, or, under CI, when it runs
+beside an untracked file git does not ignore.  Outside CI, a run beside such a
+file stops before its first step and names each one, since the gates that
+read git's list of files would pass over it.  When no record exists the hook runs the sweep
 itself, then asks again, so a sweep of a working tree other than the pushed
 one allows nothing.
 

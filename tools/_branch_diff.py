@@ -38,6 +38,18 @@ DiffText = NewType("DiffText", str)
 # ``HEAD``: work ``main`` gained since is not the branch's.
 BRANCH_RANGE = "main...HEAD"
 
+# The modules that each lane scoped by the branch runs on, whatever it measures:
+# a change to one of them can move every binding's result, so each lane's list
+# of the paths that run it whole starts from these.
+LANE_TOOL_PATHS = (
+    RelPath("tools/__init__.py"),  # the package each module is imported through
+    RelPath("tools/_branch_diff.py"),  # what the branch changed
+    RelPath("tools/_common.py"),  # the helpers every tool shares
+    RelPath("tools/_documents.py"),  # the checked reads of a JSON or a TOML document
+    RelPath("tools/_progress.py"),  # how a lane reports its progress to the watchdog
+    RelPath("tools/_resources.py"),  # how many processors a tool takes
+)
+
 
 def branch_diff(
     repo_root: Path, *options: GitDiffOption, paths: tuple[RelPath, ...] = ()

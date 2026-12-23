@@ -198,11 +198,16 @@ if __name__ == "__main__":
     import sys
     from pathlib import Path
 
+    class _Options(argparse.Namespace):
+        """What the command line asks for."""
+
+        update: bool
+
     parser = argparse.ArgumentParser(description="Check drive.log against the generators.")
     _ = parser.add_argument("--update", action="store_true", help="rewrite drive.log instead")
     out = Path(__file__).resolve().parent / "drive.log"
     trace = to_candump(COMBINED_DRIVE).encode("utf-8")
-    if parser.parse_args().update:
+    if parser.parse_args(namespace=_Options()).update:
         _ = out.write_bytes(trace)
         print(f"wrote {out} ({len(COMBINED_DRIVE)} frames)")
     elif out.is_file() and out.read_bytes() == trace:

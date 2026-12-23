@@ -14,7 +14,7 @@ import json
 from typing import Final, Literal, NamedTuple, NewType
 
 import pytest
-from _dbc_helpers import dbc, message, signal
+from _dbc_helpers import DBCText, dbc, message, signal
 from _kernel_rows import (
     CodePoint,
     Column,
@@ -34,8 +34,6 @@ from aletheia.codes import ErrorCode
 from aletheia.common_types import Prose
 from aletheia.types import DBCDefinition, dump_json
 
-# A DBC text, as a file holds it.
-DBCText = NewType("DBCText", str)
 # The text whose first character a position names.
 Marker = NewType("Marker", str)
 # A text written into a signal's name or unit.

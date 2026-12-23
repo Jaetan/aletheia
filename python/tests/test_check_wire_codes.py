@@ -262,6 +262,15 @@ def test_collect_shim_codes_reads_the_escaped_literal() -> None:
     assert collect_shim_codes(SourceText(SHIM_SNIPPET)) == ["ffi_validation_error"]
 
 
+def test_collect_shim_codes_names_each_code_once_in_file_order() -> None:
+    """Two envelopes may write one code; the vocabulary holds it once, where it comes first."""
+    other = SHIM_SNIPPET.replace("ffi_validation_error", "ffi_another_error")
+    assert collect_shim_codes(SourceText(SHIM_SNIPPET + other + SHIM_SNIPPET)) == [
+        "ffi_validation_error",
+        "ffi_another_error",
+    ]
+
+
 def test_missing_shim_row_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """TEETH: a code the shim writes with no YAML row must fail.
 

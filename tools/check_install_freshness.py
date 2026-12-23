@@ -255,6 +255,13 @@ def find_problems(repo_root: Path, prefix: Path) -> list[str]:
     return problems
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    repo_root: Path
+    prefix: Path | None
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point: report staleness, exit 1 when any artifact is stale."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -270,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="install prefix to check (default: $PREFIX, else ~/.local)",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(argv, namespace=_Options())
     prefix = args.prefix if args.prefix is not None else _default_prefix()
 
     problems = find_problems(args.repo_root, prefix)

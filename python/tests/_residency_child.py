@@ -18,7 +18,7 @@ import json
 import resource
 import sys
 from fractions import Fraction
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NewType, TypedDict
 
 from _dbc_helpers import signal
 
@@ -27,16 +27,53 @@ from aletheia._dbc_types import empty_dbc_tier2
 from aletheia.types import DLCByteCount, DLCCode
 
 if TYPE_CHECKING:
-    from aletheia.types import DBCDefinition, DBCSignal
+    from aletheia.types import DBCDefinition, DBCSignal, JSONValue
+
+# A session's shape, its number of frames, and a size in KiB.
+ResidencyShape = NewType("ResidencyShape", str)
+FrameCount = NewType("FrameCount", int)
+Kibibytes = NewType("Kibibytes", int)
 
 MESSAGE_ID = 256
 DLC_BYTES = 8
 EMPTY_MESSAGE = "empty-message"
 
 
-def peak_kib() -> int:
+class ResidencyReport(TypedDict):
+    """What the child prints: the session it streamed and its resident set around it."""
+
+    shape: ResidencyShape
+    frames: FrameCount
+    baseline_kib: Kibibytes
+    peak_kib: Kibibytes
+    growth_kib: Kibibytes
+
+
+def read_report(document: JSONValue) -> ResidencyReport:
+    """Return the report the child printed, refusing one of another shape whole."""
+    match document:
+        case {
+            "shape": str() as shape,
+            "frames": int() as frames,
+            "baseline_kib": int() as baseline,
+            "peak_kib": int() as peak,
+            "growth_kib": int() as growth,
+        }:
+            return {
+                "shape": ResidencyShape(shape),
+                "frames": FrameCount(frames),
+                "baseline_kib": Kibibytes(baseline),
+                "peak_kib": Kibibytes(peak),
+                "growth_kib": Kibibytes(growth),
+            }
+        case _:
+            msg = f"not a residency report: {document}"
+            raise ValueError(msg)
+
+
+def peak_kib() -> Kibibytes:
     """Return this process's peak resident set size in KiB."""
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return Kibibytes(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 
 
 def _signal(name: str, start_bit: int) -> DBCSignal:
@@ -74,7 +111,7 @@ def build_dbc(shape: str) -> DBCDefinition:
 
 def main() -> int:
     """Stream ``frames`` frames and report the resident-set growth as JSON."""
-    shape, frames = sys.argv[1], int(sys.argv[2])
+    shape, frames = ResidencyShape(sys.argv[1]), FrameCount(int(sys.argv[2]))
     dbc = build_dbc(shape)
 
     with AletheiaClient() as client:
@@ -107,16 +144,14 @@ def main() -> int:
         peak = peak_kib()
         client.end_stream()
 
-    json.dump(
-        {
-            "shape": shape,
-            "frames": frames,
-            "baseline_kib": baseline,
-            "peak_kib": peak,
-            "growth_kib": peak - baseline,
-        },
-        sys.stdout,
-    )
+    report: ResidencyReport = {
+        "shape": shape,
+        "frames": frames,
+        "baseline_kib": baseline,
+        "peak_kib": peak,
+        "growth_kib": Kibibytes(peak - baseline),
+    }
+    json.dump(report, sys.stdout)
     return 0
 
 

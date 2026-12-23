@@ -12,12 +12,16 @@ from __future__ import annotations
 import argparse
 import os
 from dataclasses import dataclass
-from typing import NewType
+from typing import Literal, NewType
 
 # A lane's name, as a step registers into it (``Step.lane``), and the text
 # ``--lanes`` takes: lane names separated by commas.
 LaneName = NewType("LaneName", str)
 LaneSpec = NewType("LaneSpec", str)
+
+# How many big-memory steps run at once, and when the staleness gate is run.
+HeavyLimit = NewType("HeavyLimit", int)
+type StalenessMode = Literal["auto", "always", "never"]
 
 
 @dataclass
@@ -109,6 +113,22 @@ def _resolve_build_staleness(cli_value: str | None) -> str:
         return cli_value
     env = os.environ.get("ALETHEIA_BUILD_STALENESS")
     return env if env in _BUILD_STALENESS_MODES else "auto"
+
+
+class _Options(argparse.Namespace):
+    """What the command line gives, None where it leaves a choice to the environment."""
+
+    repro: bool | None
+    stability: bool | None
+    mutation: bool | None
+    coverage: bool | None
+    full: bool
+    iwyu_all: bool
+    fast: bool
+    parallel: bool | None
+    ci_heavy_limit: HeavyLimit | None
+    build_staleness: StalenessMode | None
+    lanes: LaneSpec | None
 
 
 def parse_args(argv: list[str] | None = None) -> OptInOptions:
@@ -240,8 +260,8 @@ def parse_args(argv: list[str] | None = None) -> OptInOptions:
             "sweep over several runners; a subset sweep vouches for no build-source digest."
         ),
     )
-    args = parser.parse_args(argv)
-    only_lanes = () if args.lanes is None else _lane_list(LaneSpec(args.lanes))
+    args = parser.parse_args(argv, namespace=_Options())
+    only_lanes = () if args.lanes is None else _lane_list(args.lanes)
     if only_lanes is None:
         parser.error(f"--lanes takes comma-separated lane names, got {args.lanes!r}")
 

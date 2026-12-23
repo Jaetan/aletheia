@@ -83,6 +83,10 @@ class TestMarkers:
         assert describe_run(gone._replace(pid=None, started=None)).startswith("an unnamed run")
 
 
+# A line a build writes, as the gate's standard output carries it.
+_BuildLine = NewType("_BuildLine", bytes)
+
+
 @pytest.fixture(name="held_shake_lock")
 def _held_shake_lock(tmp_path: Path) -> Iterator[tuple[Path, int]]:
     """Hold a POSIX record lock on a scratch lock file from another process.
@@ -106,7 +110,7 @@ def _held_shake_lock(tmp_path: Path) -> Iterator[tuple[Path, int]]:
         [sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     ) as holder:
         assert holder.stdout is not None
-        assert holder.stdout.readline().strip() == "held"
+        assert holder.stdout.readline() == "held\n"
         try:
             yield lock, holder.pid
         finally:
@@ -285,14 +289,15 @@ def test_the_gate_s_build_writes_its_lines_as_the_build_writes_them(tmp_path: Pa
         stderr=subprocess.DEVNULL,
     ) as driver:
         assert driver.stdout is not None
-        first = driver.stdout.readline()
+        lines: Iterator[_BuildLine] = iter(driver.stdout.readline, b"")
+        first = next(lines)
         # Opening the FIFO waits for the build's read of it; closing it ends that read.
         with release.open("w", encoding="ascii"):
             pass
-        rest = driver.stdout.read()
+        rest = list(lines)
     assert (first, rest, driver.returncode) == (
         b"[1 of 2] Compiling A\n",
-        b"[2 of 2] Compiling B\n",
+        [b"[2 of 2] Compiling B\n"],
         0,
     )
 

@@ -33,11 +33,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, cast
 
 from tools._common import RelPath, run_streaming, short_sha
+from tools._documents import DocumentShapeError
 from tools._resources import cpp_build_jobs
 from tools.cpp_scratch import reap_dead_scratch_dirs, scratch_root
 from tools.mutation_cpp_census import bool_call_refusal, identifier_refusal
 from tools.mutation_cpp_config import leg_config, leg_config_path
-from tools.mutation_cpp_elements import LineNumber, MullPath, SourceLine, repo_relative
+from tools.mutation_cpp_elements import (
+    LineNumber,
+    MullPath,
+    SourceLine,
+    read_elements,
+    repo_relative,
+)
 from tools.mutation_cpp_legs import (
     CPP_ELEMENTS_REPORT,
     CPP_LEGS_ENV,
@@ -73,12 +80,12 @@ from tools.mutation_report import (
 )
 from tools.mutation_routes import KILL_ROUTES, Ending, lane_endings, merge_endings
 
+from aletheia.common_types import Prose
+
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from tools.mutation_cpp_elements import ElementsFiles, LineReader
-
-    from aletheia.common_types import Prose
+    from tools.mutation_cpp_elements import ElementsFiles, ElementsReport, LineReader
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -159,7 +166,7 @@ def cpp_survivor_rows(artifact_dir: Path) -> dict[SurvivorKey, int] | None:
     path = artifact_dir / CPP_ELEMENTS_REPORT
     if not path.is_file():
         return None
-    elements = cast("Mapping[str, object]", json.loads(path.read_text(encoding="utf-8")))
+    elements = read_elements(json.loads(path.read_text(encoding="utf-8")))
     return elements_survivor_rows(elements, _repo_line)
 
 
@@ -556,6 +563,14 @@ def cpp_sweep_environment(leg: CppLeg, build_dir: Path) -> SweepEnvironment:
     return SweepEnvironment(search_path, CPP_SWEEP_LOCALE, scratch_root(), REPO_ROOT, config)
 
 
+def _leg_elements(report_path: Path, leg: CppLeg) -> ElementsReport | Prose:
+    """Read one leg's Elements report, or say what it does not hold."""
+    try:
+        return read_elements(json.loads(report_path.read_text(encoding="utf-8")))
+    except DocumentShapeError as refused:
+        return Prose(f"the {leg} leg: {report_path.name}: {refused}")
+
+
 def _sweep_cpp_lane(
     cmake: str,
     mull_runner: str,
@@ -598,7 +613,7 @@ def _sweep_cpp_lane(
         return raw, f"the {leg} leg: {runs}"
     runs_path = artifact_dir / f"{leg.report_name}{CPP_LEG_RUNS_SUFFIX}"
     _ = runs_path.write_text(json.dumps(runs, indent=2), encoding="utf-8")
-    return raw, cast("Mapping[str, object]", json.loads(report_path.read_text(encoding="utf-8")))
+    return raw, _leg_elements(report_path, leg)
 
 
 def run_cpp(artifact_dir: Path) -> MutationReport:
@@ -715,8 +730,8 @@ def _copy_leg_reports(legs_dir: Path, artifact_dir: Path, leg: CppLeg) -> LegRep
         _ = shutil.copyfile(found[0], artifact_dir / name)
         log += f"{leg} leg: {found[0]}\n"
     report_path = artifact_dir / (leg.report_name + ".json")
-    elements = cast("Mapping[str, object]", json.loads(report_path.read_text(encoding="utf-8")))
-    return LegReports(log, elements)
+    elements = _leg_elements(report_path, leg)
+    return LegReports(log, elements) if isinstance(elements, dict) else elements
 
 
 def _legs_elapsed(legs_dir: Path) -> dict[CppLeg, float] | str:
@@ -864,6 +879,6 @@ def mull_counts(raw: str) -> tuple[int, int] | None:
         survived = 0
     else:
         return None
-    finished = re.findall(r"\d+/(\d+)\.\s*Finished", raw)
-    killed = int(finished[-1]) - survived if finished else _killed_from_mull(raw, survived)
+    finished = [int(tail[1]) for tail in re.finditer(r"\d+/(\d+)\.\s*Finished", raw)]
+    killed = finished[-1] - survived if finished else _killed_from_mull(raw, survived)
     return killed, survived

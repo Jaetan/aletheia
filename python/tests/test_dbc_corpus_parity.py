@@ -39,6 +39,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -46,11 +47,9 @@ from aletheia import AletheiaClient
 from aletheia.types import FractionJSONEncoder
 
 CORPUS_DIR = Path(__file__).parent / "fixtures" / "dbc_corpus"
+# Every DBC of the corpus, in one order.
+_CORPUS: Final = sorted(CORPUS_DIR.glob("*.dbc"))
 PARITY_SNAPSHOT_DIR = CORPUS_DIR / "parity_snapshots"
-
-
-def _corpus_files() -> list[Path]:
-    return sorted(CORPUS_DIR.glob("*.dbc"))
 
 
 def _parity_snapshot_path(dbc_path: Path) -> Path:
@@ -62,7 +61,7 @@ def _canonical_dbc_json(dbc: object) -> str:
     return json.dumps(dbc, cls=FractionJSONEncoder, sort_keys=True, indent=2) + "\n"
 
 
-@pytest.mark.parametrize("dbc_path", _corpus_files(), ids=lambda p: p.name)
+@pytest.mark.parametrize("dbc_path", _CORPUS, ids=[path.name for path in _CORPUS])
 def test_corpus_parses_to_parity_snapshot(dbc_path: Path) -> None:
     """Each corpus DBC parsed via Agda parse_dbc_text matches its parity snapshot."""
     text = dbc_path.read_text(encoding="utf-8")
@@ -87,7 +86,7 @@ def test_corpus_parses_to_parity_snapshot(dbc_path: Path) -> None:
 
 def test_parity_snapshot_files_match_corpus() -> None:
     """Every .dbc has a parity snapshot, and every parity snapshot has a .dbc — no strays."""
-    dbc_stems = {p.stem for p in _corpus_files()}
+    dbc_stems = {p.stem for p in _CORPUS}
     snapshot_stems = {p.stem for p in PARITY_SNAPSHOT_DIR.glob("*.json")}
     assert dbc_stems == snapshot_stems, (
         f"parity-snapshot drift: dbc-only={dbc_stems - snapshot_stems}, "

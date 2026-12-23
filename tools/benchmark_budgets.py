@@ -30,11 +30,12 @@ import json
 import math
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, NewType, TypedDict, cast
+from typing import TYPE_CHECKING, LiteralString, NewType, TypedDict, cast
 
+from tools._common import BindingName
+from tools._documents import ItemPlace, integer, items, number, table, text, texts
 from tools.benchmark_instructions import (
     RESULT_PATH,
-    BindingName,
     CommandWord,
     FrameCount,
     InstructionCount,
@@ -48,6 +49,7 @@ from aletheia.common_types import ExitStatus, Prose
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from tools._documents import Step, Value
     from tools.benchmark_instructions import InstructionReport
 
 # A bus as a lane's name begins with it, and a rate in frames a second.
@@ -116,6 +118,42 @@ class BudgetRecord(TypedDict):
     frames: list[FrameCount]
     lanes: dict[BindingName, dict[LaneName, LaneCalibration]]
     limitations: dict[BindingName, list[LaneName]]
+
+
+def read_budgets(document: Value) -> BudgetRecord:
+    """Return the record a parsed budgets file holds, refusing one of another shape by its path."""
+    lanes = {
+        BindingName(binding): {
+            LaneName(lane): _calibration(document, "lanes", binding, lane)
+            for lane in table(document, "lanes", binding)
+        }
+        for binding in table(document, "lanes")
+    }
+    frames = range(len(items(document, "frames")))
+    return {
+        "host": _versions(document, "host"),
+        "toolchain": _versions(document, "toolchain"),
+        "frames": [FrameCount(integer(document, "frames", ItemPlace(i))) for i in frames],
+        "lanes": lanes,
+        "limitations": {
+            BindingName(binding): [LaneName(n) for n in texts(document, "limitations", binding)]
+            for binding in table(document, "limitations")
+        },
+    }
+
+
+def _versions(document: Value, part: LiteralString) -> dict[ToolName, ToolVersion]:
+    """Return the version of each tool one part of the record names."""
+    names = table(document, part)
+    return {ToolName(name): ToolVersion(text(document, part, name)) for name in names}
+
+
+def _calibration(document: Value, *lane: Step) -> LaneCalibration:
+    """Return the calibration of the lane at a path."""
+    return {
+        "instructions": InstructionCount(integer(document, *lane, "instructions")),
+        "fps_min": FramesPerSecond(number(document, *lane, "fps_min")),
+    }
 
 
 class _ThroughputRow(TypedDict):
@@ -244,6 +282,13 @@ def calibrate(results_dir: Path) -> BudgetRecord:
     }
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    results_dir: list[Path] | None
+    out: Path
+
+
 def main(argv: list[CommandWord] | None = None) -> ExitStatus:
     """Write the budget record a run's result directory calibrates; answer the exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -257,23 +302,22 @@ def main(argv: list[CommandWord] | None = None) -> ExitStatus:
     _ = parser.add_argument(
         "--out", type=Path, default=BUDGETS_PATH, help="The record written (default: %(default)s)."
     )
-    args = parser.parse_args(argv)
-    given = cast("list[Path] | None", args.results_dir) or [RESULT_PATH.parent]
+    args = parser.parse_args(argv, namespace=_Options())
+    given = args.results_dir or [RESULT_PATH.parent]
     try:
         chosen = slowest_run(given)
         record = calibrate(chosen)
     except CalibrationError as refusal:
         _ = sys.stderr.write(f"benchmark-budgets: {refusal}\n")
         return ExitStatus(1)
-    out = cast("Path", args.out)
-    _ = out.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    _ = args.out.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     for binding, lanes in record["limitations"].items():
         for lane in lanes:
             _ = sys.stdout.write(
                 f"benchmark-budgets: {binding} / {lane} is under its bus: a limitation\n"
             )
     cpu = record["host"].get(ToolName("cpu"))
-    _ = sys.stdout.write(f"benchmark-budgets: wrote {out} from {chosen}, a run on the {cpu}\n")
+    _ = sys.stdout.write(f"benchmark-budgets: wrote {args.out} from {chosen}, a run on the {cpu}\n")
     return ExitStatus(0)
 
 

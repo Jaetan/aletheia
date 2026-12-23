@@ -59,8 +59,10 @@ from typing import TYPE_CHECKING, cast
 
 import yaml
 
+from tools._branch_diff import LANE_TOOL_PATHS
 from tools._common import (
     PYTEST_SUITE_ARGS,
+    BindingName,
     emit,
     find_executable,
     prepare_artifact_dir,
@@ -96,13 +98,13 @@ MEASURES_VAR = "LANE_MEASURES"
 # tests move, so the whole directory is the prefix, which is the mutation
 # lane's table, read from it.
 # A change here can move every binding's figure: the kernel every suite loads,
-# the build that makes it, this runner, and the record it reads.
+# the build that makes it, the tools every lane runs on, this runner, and the
+# record it reads.
 _GLOBAL_COVERAGE_PATHS: tuple[str, ...] = (
     *KERNEL_PATHS,
+    *LANE_TOOL_PATHS,
     "tools/coverage_run.py",
     "tools/mutation_run.py",  # the scope function this lane reads
-    "tools/_common.py",
-    "tools/_progress.py",
     "docs/COVERAGE_BENCH.yaml",
     ".github/workflows/pr-build-lanes.yml",
 )
@@ -667,7 +669,7 @@ def _display(path: Path) -> str:
 
 
 def _measure(
-    asked: list[str] | None, in_scope: set[str] | None, spec: Spec, artifact_dir: Path
+    asked: list[BindingName] | None, in_scope: set[str] | None, spec: Spec, artifact_dir: Path
 ) -> tuple[list[CoverageReport], dict[str, Verdict]]:
     """Run every binding asked for and in scope, archive each report, judge each."""
     run_at = time.strftime("%Y-%m-%d")
@@ -693,6 +695,13 @@ def _measure(
     return reports, verdicts
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    binding: list[BindingName] | None
+    scope: bool
+
+
 def main(argv: list[str] | None = None) -> int:
     """Measure every binding asked for and in scope, archive, gate on the floors."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -707,8 +716,8 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=f"write {MEASURES_VAR}=1|0 for the lane (or --binding) and exit without measuring",
     )
-    args = parser.parse_args(argv)
-    asked = cast("list[str] | None", args.binding)
+    args = parser.parse_args(argv, namespace=_Options())
+    asked = args.binding
     if args.scope:
         return write_scope(asked[0] if asked else None, REPO_ROOT)
     if not SPEC_PATH.is_file():
@@ -754,7 +763,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0 if summary["passed"] else 1
 
 
-def _summary_name(asked: list[str] | None) -> str:
+def _summary_name(asked: list[BindingName] | None) -> str:
     """Name the summary a run writes: the directory's, or one per binding asked for."""
     return "summary.json" if asked is None else f"summary-{'-'.join(sorted(set(asked)))}.json"
 

@@ -49,6 +49,7 @@ from tools._common import (
     git_ls_files,
     run_capture,
 )
+from tools._documents import DocumentShapeError, integer, table, texts
 from tools.mutation_cpp_slices import MutantCounts, Slice, partition
 from tools.mutation_go_report import (
     GO_PACKAGE,
@@ -73,6 +74,7 @@ from aletheia.common_types import Prose
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
+    from tools._documents import Value
     from tools.mutation_report import SurvivorKey
 
 # Shards the Go sweep is cut into.  Two, because two already put the lane below
@@ -154,6 +156,19 @@ class ShardJson(TypedDict):
     domain: list[RelPath]
     files: list[RelPath]
     census: MutantCounts
+
+
+def read_shard_json(document: Value) -> ShardJson:
+    """Return the record a parsed shard's file holds, refusing one of another shape by its path."""
+    census = table(document, "census")
+    return {
+        "shard": ShardNumber(integer(document, "shard")),
+        "domain": [RelPath(path) for path in texts(document, "domain")],
+        "files": [RelPath(path) for path in texts(document, "files")],
+        "census": {
+            RelPath(path): MutantCount(integer(document, "census", path)) for path in census
+        },
+    }
 
 
 def shard_record_name(number: ShardNumber) -> ArtifactName:
@@ -617,7 +632,10 @@ def _read_go_shard(
         return mutants
     record = (artifact_dir / shard_record_name(number)).read_text(encoding="utf-8")
     log = (artifact_dir / shard_log_name(number)).read_text(encoding="utf-8")
-    document = cast("ShardJson", json.loads(record))
+    try:
+        document = read_shard_json(json.loads(record))
+    except DocumentShapeError as refused:
+        return Prose(f"{shard_record_name(number)}: {refused}")
     return ShardSweep(ShardRecord.from_json(document), mutants), GremlinsLog(log)
 
 

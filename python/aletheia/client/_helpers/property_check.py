@@ -16,6 +16,7 @@ from __future__ import annotations
 import ctypes
 from typing import TYPE_CHECKING
 
+from aletheia.client._entries import EntryStatus
 from aletheia.client._ffi import (
     AletheiaPropertyCheck,
     AletheiaText,
@@ -54,6 +55,7 @@ def check_formula(formula: LTLFormula) -> None:
     raw = dump_json(formula).encode()
     text = AletheiaText(raw, len(raw))
     out = AletheiaPropertyCheck()
-    if lib.aletheia_check_property(ctypes.byref(text), ctypes.byref(out)) != 0:
+    status = EntryStatus(lib.aletheia_check_property(ctypes.byref(text), ctypes.byref(out)))
+    if status is EntryStatus.REFUSED:
         missing = Prose("aletheia_check_property refused without an error")
         raise_entry_refusal(take_error_envelope(lib, out, missing), error=ValidationError)

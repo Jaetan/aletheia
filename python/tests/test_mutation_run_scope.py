@@ -26,12 +26,11 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
-from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 from unittest.mock import Mock
 
 import pytest
+from _loaded_tools import ModuleName, loaded_tools
 
 from tools import _branch_diff, mutation_run
 from tools._common import RelPath, git_ls_files
@@ -49,6 +48,7 @@ from aletheia.common_types import Prose
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from tools.mutation_report import Spec
 
@@ -117,6 +117,7 @@ def test_scope_matches_changed_bindings(
         ["tools/mull/libirm-call-replacement-indirect.patch"],  # what the plugin mutates
         ["tools/build_mull.sh"],  # the Mull release and the patches the plugin is built with
         ["tools/_common.py"],  # the harness's shared helpers
+        ["tools/_documents.py"],  # the checked reads of what each tool writes
         [".github/workflows/pr-heavy-lanes.yml"],  # the lane definition
         ["go/aletheia/check.go", "src/X.agda"],  # a global path wins over a binding
     ],
@@ -125,16 +126,6 @@ def test_global_paths_force_all_bindings(monkeypatch: pytest.MonkeyPatch, files:
     """A change to the shared .so / harness / Mull build / baselines forces the full run."""
     _fake_diff(monkeypatch, files=files)
     assert mutation_run.bindings_in_scope(mutation_run.REPO_ROOT) is None
-
-
-# Prints the file of every module of the tools package the harness loads.
-_HARNESS_MODULES = """import sys
-import tools.mutation_run
-import tools.mutation_scope
-for name, module in sorted(sys.modules.items()):
-    if (name == "tools" or name.startswith("tools.")) and getattr(module, "__file__", None):
-        print(module.__file__)
-"""
 
 
 def _forces_all(monkeypatch: pytest.MonkeyPatch, relative: RelPath) -> bool:
@@ -150,16 +141,7 @@ def test_every_module_the_harness_loads_forces_all_bindings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The global paths cover every module the harness runs on, read from what it imports."""
-    loaded = subprocess.run(
-        [sys.executable, "-c", _HARNESS_MODULES],
-        cwd=mutation_run.REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
-    relatives = [
-        RelPath(Path(path).relative_to(mutation_run.REPO_ROOT).as_posix()) for path in loaded
-    ]
+    relatives = loaded_tools(ModuleName("tools.mutation_run"), ModuleName("tools.mutation_scope"))
     assert RelPath("tools/mutation_run.py") in relatives
     assert not [relative for relative in relatives if not _forces_all(monkeypatch, relative)]
 
@@ -435,7 +417,9 @@ def test_run_python_runs_mutmut_under_the_placement_settings_where_its_heap_is_l
     _ = mutation_run.run_python(artifacts)
 
     run_call = mutmut.call_args_list[0]
-    assert tuple(run_call.kwargs["env"].get(name) for name in PLACEMENT_ENV) == placed
+    for name, setting in zip(PLACEMENT_ENV, placed, strict=True):
+        assert (name in run_call.kwargs["env"]) == (setting is not None)
+        assert setting is None or run_call.kwargs["env"][name] == setting
 
 
 def test_run_python_refuses_a_run_whose_heap_lay_below_2_32(

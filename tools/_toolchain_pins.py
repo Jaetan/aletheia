@@ -16,6 +16,7 @@ import re
 import tomllib
 from typing import TYPE_CHECKING, NamedTuple, NewType
 
+from tools import _documents
 from tools._common import RelPath
 
 if TYPE_CHECKING:
@@ -59,23 +60,19 @@ def rust_channel(text: Prose) -> Release | None:
     something other than a release (``stable``, a number) names none.
     """
     try:
-        record = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
+        channel = _documents.text(tomllib.loads(text), "toolchain", "channel")
+    except tomllib.TOMLDecodeError, _documents.DocumentShapeError:
         return None
-    match record.get("toolchain"):
-        case {"channel": str() as channel} if _RELEASE.fullmatch(channel):
-            return Release(channel)
-        case _:
-            return None
+    return Release(channel) if _RELEASE.fullmatch(channel) else None
 
 
 def upstream_rows(text: Prose) -> list[UpstreamRow]:
     """Return the rows a ``check_upstream.sh`` text records on its loop's line, in their order."""
     return [
-        UpstreamRow(SourcePackage(source), UpstreamVersion(upstream))
+        UpstreamRow(SourcePackage(row[1]), UpstreamVersion(row[2]))
         for line in text.splitlines()
         if line.startswith(_LOOP)
-        for source, upstream in _ROW.findall(line)
+        for row in _ROW.finditer(line)
     ]
 
 

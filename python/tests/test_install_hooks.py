@@ -61,7 +61,7 @@ def test_each_hook_s_summary_names_every_tool_its_body_runs(
     body: HookSource, summary: Prose
 ) -> None:
     """The line printed at install names each ``python -m tools.X`` the hook runs."""
-    run = set(re.findall(r'"tools\.(\w+)"', body))
+    run = {tool[1] for tool in re.finditer(r'"tools\.(\w+)"', body)}
     assert run
     assert {tool for tool in run if f"tools/{tool}.py" not in summary} == set()
 
@@ -558,7 +558,7 @@ class Parked(Enum):
 
 
 @pytest.mark.process("only a shell running the printed recipe over git's stash trees proves it")
-@pytest.mark.parametrize("parked", list(Parked), ids=lambda p: p.name.lower())
+@pytest.mark.parametrize("parked", list(Parked), ids=[each.name.lower() for each in Parked])
 def test_pre_commit_s_recipe_writes_the_parked_work_back(tmp_path: Path, parked: Parked) -> None:
     """The commands the hook prints when a restore fails write the parked work back, run as printed.
 
@@ -654,6 +654,8 @@ _OURS = StashSha("0123456789abcdef0123456789abcdef01234567")
 _THEIRS = StashSha("89abcdef0123456789abcdef0123456789abcdef")
 # What the hook's two gates answer, the FAST tier's run and the IWYU gate.
 _PASS, _FAIL = ExitStatus(0), ExitStatus(1)
+# What the runner answers when it refuses before its first step.
+_REFUSES_TO_START = ExitStatus(2)
 
 
 def _parked_pair(root: Path, sha: StashSha | None = None) -> tuple[NulPaths, NulPaths]:
@@ -788,6 +790,22 @@ def test_pre_commit_runs_both_gates_and_refuses_when_either_fails(
     assert len(faked.gate_runs) == 1
     assert faked.iwyu_runs == [tmp_path]
     assert ("FAST static gates failed" in done.stderr) == (gates[0] == _FAIL)
+
+
+def test_pre_commit_refuses_gates_that_refused_to_start_and_names_no_fix(tmp_path: Path) -> None:
+    """A runner that refuses before its first step has printed why, so the hook asks no fix."""
+    faked = _faked_hook(
+        tmp_path, stash=_OURS, isolated=True, restored=True, gates=(_REFUSES_TO_START, _PASS)
+    )
+    done = _main(faked)
+    assert done.returncode == 1
+    assert len(faked.gate_runs) == 1
+    assert faked.iwyu_runs == [tmp_path]
+    assert done.stderr == (
+        "pre-commit: FAST static gates on staged content "
+        + "(seconds; skip with `git commit --no-verify`)...\n"
+        + "\npre-commit: the gates refused to start (their reason is above), commit refused.\n"
+    )
 
 
 def test_pre_commit_drops_its_own_entry_and_not_the_one_on_top(tmp_path: Path) -> None:

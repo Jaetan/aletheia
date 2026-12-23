@@ -97,7 +97,7 @@ def run_captured(
         )
     if stdout_to is None:
         return done
-    return subprocess.CompletedProcess(done.args, done.returncode, "", done.stderr)
+    return subprocess.CompletedProcess(argv, done.returncode, "", done.stderr)
 
 
 def run_check(inputs: CheckInputs, monkeypatch: pytest.MonkeyPatch) -> CliRun:

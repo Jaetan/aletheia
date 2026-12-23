@@ -60,7 +60,7 @@ import sys
 import tarfile
 from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 import yaml
 from yaml.error import YAMLError
@@ -367,7 +367,15 @@ def written(found: list[Hit], verdicts: list[Verdict], record: Record) -> Audit:
     return Audit(tarballs={name: Digest(digests(record)[name]) for name in scanned}, verdicts=rows)
 
 
-def _arguments() -> argparse.Namespace:
+class _Options(argparse.Namespace):
+    """What the command line asks for: ``wanted`` takes no ``--write``."""
+
+    command: AuditCommand
+    directory: Path
+    write: bool
+
+
+def _arguments() -> _Options:
     """Parse the command line."""
     parser = argparse.ArgumentParser(description="Audit the bundle's sources for licence notices.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -379,7 +387,7 @@ def _arguments() -> argparse.Namespace:
         _ = sub.add_argument("directory", type=Path, help="where the tarballs are kept")
         if command == "scan":
             _ = sub.add_argument("--write", action="store_true", help="rewrite the verdict file")
-    return parser.parse_args()
+    return parser.parse_args(namespace=_Options())
 
 
 def _report(found: list[Hit], audit: Audit, record: Record, *, write: bool) -> ExitStatus:
@@ -405,8 +413,8 @@ def main() -> ExitStatus:
     kept = REPO / KEPT
     try:
         record = read_record(Prose((kept / RECORD).read_text(encoding="utf-8")))
-        files = tarball_files(record, cast("Path", args.directory))
-        if cast("AuditCommand", args.command) == "wanted":
+        files = tarball_files(record, args.directory)
+        if args.command == "wanted":
             for name, path in files.items():
                 emit(f"{urls(record)[name]}\t{path}")
             return HELD
@@ -416,7 +424,7 @@ def main() -> ExitStatus:
     except (OSError, YAMLError, LicenceUnreadError, tarfile.TarError, StopIteration) as exc:
         emit(f"licence-audit: {exc}; the sources are unaudited")
         return UNCHECKED
-    return _report(found, audit, record, write=cast("bool", args.write))
+    return _report(found, audit, record, write=args.write)
 
 
 if __name__ == "__main__":

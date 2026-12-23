@@ -15,7 +15,7 @@ import ctypes
 from typing import TYPE_CHECKING
 
 from aletheia._time_units import MICROSECONDS_PER_MILLISECOND, MICROSECONDS_PER_SECOND
-from aletheia.client._ffi import KernelString, free_kernel_string, started_library, wire_rational
+from aletheia.client._ffi import free_kernel_string, started_library, wire_rational
 from aletheia.client._types import FFIError, PropertyDiagnostic, ValidationError
 from aletheia.common_types import Prose
 from aletheia.limits import MAX_NESTING_DEPTH
@@ -160,13 +160,14 @@ def format_rational(value: Fraction) -> str:
     lib = started_library(Prose("rendering"))
     rational = wire_rational(value)
     raw = lib.aletheia_format_rational(ctypes.byref(rational))
-    if not raw:
-        msg = "aletheia_format_rational returned null"
-        raise FFIError(msg)
     try:
-        return ctypes.cast(raw, ctypes.c_char_p).value.decode()  # type: ignore[union-attr]
+        text = ctypes.c_char_p(raw).value
+        if text is None:
+            msg = "aletheia_format_rational returned null"
+            raise FFIError(msg)
+        return text.decode()
     finally:
-        free_kernel_string(lib, KernelString(raw))
+        free_kernel_string(lib, raw)
 
 
 def _format_predicate(pred: SignalPredicate) -> str:

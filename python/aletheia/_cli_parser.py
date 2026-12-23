@@ -8,8 +8,46 @@
 from __future__ import annotations
 
 import argparse
+from typing import Literal, NewType
 
 from aletheia import __version__
+
+# The words of the command line, kept as they were typed: a message repeats them.  A
+# file's path, a CAN ID, a frame's bytes in hex, a message by its CAN ID or its name,
+# a multiplexor's name, and its value, a decimal as the kernel reads one.
+PathText = NewType("PathText", str)
+CanIdText = NewType("CanIdText", str)
+FrameHex = NewType("FrameHex", str)
+MessageWord = NewType("MessageWord", str)
+MuxName = NewType("MuxName", str)
+MuxValueText = NewType("MuxValueText", str)
+
+type Command = Literal[
+    "check", "extract", "format-dbc", "mux-query", "signals", "template", "validate"
+]
+
+
+class Options(argparse.Namespace):
+    """What the command line asks for, each field set by the subcommands that have the option.
+
+    ``excel`` is None for ``extract``, which has no such option and loads its DBC as the
+    others do.
+    """
+
+    command: Command
+    logfile: PathText
+    dbc: PathText | None
+    checks: PathText | None
+    defaults: PathText | None
+    excel: PathText | None = None
+    json: bool
+    can_id: CanIdText
+    data: FrameHex
+    extended: bool
+    message: MessageWord
+    mux: MuxName | None
+    value: MuxValueText | None
+    path: PathText
 
 
 def build_parser() -> argparse.ArgumentParser:

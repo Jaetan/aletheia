@@ -20,10 +20,12 @@ from typing import TYPE_CHECKING, Final, NamedTuple, NewType, TypedDict, cast
 import pytest
 import yaml
 from _gremlins import GREMLINS, Gremlins, failed_census, install_gremlins, one_killed
+from _planted_document import refusal_of
 from _scratch_copies import install as install_copies
 
 from tools import mutation_run
 from tools._common import RelPath
+from tools._documents import ItemPlace
 from tools.mutation_go import (
     GO_CONFIG,
     GO_MERGE_STAGE,
@@ -46,6 +48,7 @@ from tools.mutation_go import (
     is_go_shard,
     merge_refusal,
     mutants_by_file,
+    read_shard_json,
     shard_census_name,
     shard_config_text,
     shard_domain,
@@ -76,8 +79,11 @@ if TYPE_CHECKING:
 
     from _scratch_copies import ScratchCopies
 
+    from tools._documents import Step
     from tools.mutation_cpp_slices import MutantCounts
     from tools.mutation_report import ArtifactName
+
+    from aletheia.types import JSONValue
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -260,7 +266,34 @@ def test_the_shards_partition_the_domain_on_the_files_sizes(tmp_path: Path) -> N
 def test_a_shard_record_reads_back_as_written() -> None:
     """The record a shard writes is the one the merge reads."""
     record = ShardRecord(ShardNumber(2), _DOMAIN, (_path(PackageFile("b.go")),), _CENSUS)
-    assert ShardRecord.from_json(json.loads(json.dumps(record.to_json()))) == record
+    document = json.loads(json.dumps(record.to_json()))
+    assert read_shard_json(document) == document
+    assert ShardRecord.from_json(read_shard_json(document)) == record
+
+
+@pytest.mark.parametrize(
+    ("path", "refusal"),
+    [
+        (("shard",), Prose("shard is not a whole number")),
+        (("domain",), Prose("domain is not a list")),
+        (("domain", ItemPlace(0)), Prose("domain.0 is not a string")),
+        (("files",), Prose("files is not a list")),
+        (("files", ItemPlace(0)), Prose("files.0 is not a string")),
+        (("census",), Prose("census is not a mapping")),
+        (("census", "go/a.go"), Prose("census.go/a.go is not a whole number")),
+    ],
+)
+def test_a_shard_record_of_another_shape_is_refused_by_the_path(
+    path: tuple[Step, ...], refusal: Prose
+) -> None:
+    """The reader holds every field to its kind, a list's items and the census's counts too."""
+    record: JSONValue = {
+        "shard": 1,
+        "domain": ["go/a.go"],
+        "files": ["go/a.go"],
+        "census": {"go/a.go": 1},
+    }
+    assert refusal_of(read_shard_json, record, *path) == refusal
 
 
 def test_shards_that_add_up_to_their_census_merge() -> None:
@@ -466,6 +499,24 @@ def test_the_merge_refuses_a_shard_whose_report_does_not_read(
     assert merged.error == "go-gremlins-1.json is of schema 7, and the lane reads 1"
 
 
+def test_the_merge_refuses_a_shard_whose_record_does_not_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A record of another shape is no shard to add up, and the refusal names its file."""
+    shards_dir = tmp_path / "shards"
+    _ = _fixed_sha(monkeypatch)
+    for sweep in _sweeps():
+        _write_shard(shards_dir, sweep, _SHA, WallSeconds(1.0))
+    record = shards_dir / "mutation-go-2" / _SHA / shard_record_name(ShardNumber(2))
+    _ = record.write_text('{"census": {}, "shard": 2, "domain": "go/a.go"}')
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    monkeypatch.setenv(GO_STAGE_ENV, GO_MERGE_STAGE)
+    monkeypatch.setenv(GO_SHARDS_ENV, str(shards_dir))
+    merged = mutation_run.run_go(artifacts)
+    assert merged.error == "go-shard-2.json: domain is not a list"
+
+
 def test_a_shard_is_a_leg_the_drift_gate_does_not_judge() -> None:
     """A shard's survivors are recorded; only the merge is held to the baseline."""
     shard = mutation_run.MutationReport("go-1", "gremlins", 10, 99, "")
@@ -561,7 +612,7 @@ def test_a_shard_sweeps_its_files_then_takes_the_census_of_the_whole_package(
     sweep, dry = lane.gremlins.calls
     assert list(sweep.sources) == ["a.go"]
     assert list(dry.sources) == ["a.go", "b.go", "c.go"]
-    record = json.loads((artifacts / shard_record_name(number)).read_text())
+    record = read_shard_json(json.loads((artifacts / shard_record_name(number)).read_text()))
     assert record["files"] == ["go/aletheia/a.go"]
     assert record["census"] == {"go/aletheia/a.go": 1, "go/aletheia/b.go": 1, "go/aletheia/c.go": 1}
     assert lane.copies.asked == [mutation_run.REPO_ROOT]

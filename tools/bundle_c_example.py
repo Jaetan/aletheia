@@ -229,7 +229,7 @@ def recipe_command(recipe: Prose, bundle: Path, compiler: CommandWord) -> Prose:
 
 def recipe_output(recipe: Prose) -> Path:
     """Return the program ``recipe`` writes, relative to the directory it runs in."""
-    found = _OUTPUT.findall(recipe)
+    found = [output[1] for output in _OUTPUT.finditer(recipe)]
     if len(found) != 1:
         message = f"the recipe names {len(found)} outputs after -o, not one: {recipe!r}"
         raise BundleValidationError(message)
@@ -334,6 +334,15 @@ def check(cfg: Config) -> ExitStatus:
 # ── CLI ─────────────────────────────────────────────────────────────────────
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    tarball: Path
+    guide: Path
+    c_compiler: CommandWord
+    keep_work: bool
+
+
 def parse_args() -> Config:
     """Parse the command line into a Config."""
     parser = argparse.ArgumentParser(prog="bundle_c_example", description=__doc__)
@@ -351,12 +360,12 @@ def parse_args() -> Config:
     _ = parser.add_argument(
         "--keep-work", action="store_true", help="keep the temporary work tree for debugging"
     )
-    args = parser.parse_args()
+    args = parser.parse_args(namespace=_Options())
     return Config(
         tarball=args.tarball,
         guide=args.guide,
-        compiler=CommandWord(args.c_compiler),
-        keep_work=bool(args.keep_work),
+        compiler=args.c_compiler,
+        keep_work=args.keep_work,
     )
 
 

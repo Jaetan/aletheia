@@ -38,7 +38,7 @@ import argparse
 import re
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, NewType, cast
+from typing import TYPE_CHECKING, NamedTuple, NewType
 
 from tools import _markdown
 from tools._common import emit, find_executable, run_capture, shim_ghc_pkg
@@ -216,6 +216,13 @@ def ghc_pkg_licence(package: GhcPackage) -> Prose | None:
     return Prose(words[0]) if read.returncode == 0 and words else None
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    library: Path
+    bundled: list[Path]
+
+
 def main() -> ExitStatus:
     """Report each way the Haskell ledger and the library on the command line disagree."""
     parser = argparse.ArgumentParser(description="Hold the Haskell ledger to the library.")
@@ -223,8 +230,8 @@ def main() -> ExitStatus:
     _ = parser.add_argument(
         "bundled", type=Path, nargs="+", help="the libraries the bundle carries beside it"
     )
-    args = parser.parse_args()
-    library, bundled = cast("Path", args.library), cast("list[Path]", args.bundled)
+    args = parser.parse_args(namespace=_Options())
+    library, bundled = args.library, args.bundled
     try:
         ldd = run_capture([find_executable("ldd"), str(library)])
         if ldd.returncode != 0:

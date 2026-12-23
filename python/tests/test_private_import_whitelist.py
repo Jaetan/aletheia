@@ -117,6 +117,12 @@ _ALLOWED: frozenset[PrivateImport] = frozenset(
         # reply the kernel escapes is shown decoded by the code the client uses.
         ("_kernel_rows.py", "aletheia.client._ffi", "parse_json_object"),
         ("_kernel_rows.py", "aletheia.client._ffi", "KernelResponse"),
+        # A refusal the forwarding stand-in logged is read by its code alone.
+        ("_kernel_rows.py", "aletheia.client._refusal", "read_error_code"),
+        # The command that loads a DBC is answered on the session the binary
+        # entry then runs on, which the helper's fresh session is not.
+        ("test_extraction_wire_range.py", "aletheia.client._ffi", "parse_json_object"),
+        ("test_extraction_wire_range.py", "aletheia.client._ffi", "KernelResponse"),
         (
             "test_types_and_conditions.py",
             "aletheia.client._types",
@@ -276,7 +282,7 @@ _ALLOWED: frozenset[PrivateImport] = frozenset(
         ("test_parse_decimal_ffi.py", "aletheia.client._ffi", "find_ffi_library"),
         ("test_parse_decimal_ffi.py", "aletheia.client._ffi", "AletheiaDecimal"),
         ("test_parse_decimal_ffi.py", "aletheia.client._ffi", "AletheiaText"),
-        ("test_parse_decimal_ffi.py", "aletheia.client._ffi", "configure_ffi_signatures"),
+        ("test_parse_decimal_ffi.py", "aletheia.client._ffi", "open_library"),
         ("test_parse_decimal_ffi.py", "aletheia.client._helpers.rational", "decimal_value"),
         # A refusal's string is freed through the one wrapper that passes its
         # address as a pointer, and the address is named as one.
@@ -288,15 +294,20 @@ _ALLOWED: frozenset[PrivateImport] = frozenset(
         # rational with.
         ("test_from_decimal.py", "aletheia.client._ffi", "AletheiaDecimal"),
         ("test_from_decimal.py", "aletheia.client._ffi", "wire_rational"),
+        ("test_from_decimal.py", "aletheia.client._ffi", "SignByte"),
         ("test_from_decimal.py", "aletheia.client._helpers.rational", "decimal_value"),
         # The free entry's declaration and the wrapping of an address are read
         # without a call that could free a truncated pointer.
         ("test_kernel_string_free.py", "aletheia.client._ffi", "KernelString"),
         ("test_kernel_string_free.py", "aletheia.client._ffi", "configure_ffi_signatures"),
         ("test_kernel_string_free.py", "aletheia.client._ffi", "free_kernel_string"),
+        # The fake library the free wrapper is handed stands for the typed view
+        # of the library the loader returns.
+        ("test_kernel_string_free.py", "aletheia.client._entries", "AletheiaLibrary"),
         # The packers every sent rational goes through are read back through
         # the structure's own fields, a layout no public path exposes.
         ("test_wire_rationals.py", "aletheia.client._ffi", "AletheiaRational"),
+        ("test_wire_rationals.py", "aletheia.client._ffi", "SignByte"),
         ("test_wire_rationals.py", "aletheia.client._ffi", "Word"),
         ("test_wire_rationals.py", "aletheia.client._ffi", "wire_rational"),
         ("test_wire_rationals.py", "aletheia.client._ffi", "wire_rationals"),
@@ -400,7 +411,19 @@ _ALLOWED: frozenset[PrivateImport] = frozenset(
         ("test_ffi_struct_entries.py", "aletheia.client._ffi", "AletheiaTimeBound"),
         ("test_ffi_struct_entries.py", "aletheia.client._ffi", "AletheiaPropertyCheck"),
         ("test_ffi_struct_entries.py", "aletheia.client._ffi", "wire_rational"),
-        ("test_ffi_struct_entries.py", "aletheia.client._ffi", "configure_ffi_signatures"),
+        ("test_ffi_struct_entries.py", "aletheia.client._ffi", "open_library"),
+        # A stand-in opened by name is held as the typed view the loader returns.
+        ("test_ffi_struct_entries.py", "aletheia.client._entries", "AletheiaLibrary"),
+        # The NULL test calls each entry through the typed view, its arguments
+        # typed as the view takes them and a status as the view answers it.
+        ("test_ffi_struct_entries.py", "aletheia.client._entries", "Reference"),
+        ("test_ffi_struct_entries.py", "aletheia.client._entries", "StatusByte"),
+        # The typed view of the entries, held to the signatures the loader sets,
+        # and the reading of a status byte it names.
+        ("test_ffi_entries_view.py", "aletheia.client._entries", "AletheiaLibrary"),
+        ("test_ffi_entries_view.py", "aletheia.client._entries", "EntryStatus"),
+        ("test_ffi_entries_view.py", "aletheia.client._entries", "StatusByte"),
+        ("test_ffi_entries_view.py", "aletheia.client._ffi", "find_ffi_library"),
         ("test_ffi_struct_entries.py", "aletheia.client._ffi", "find_ffi_library"),
         ("test_ffi_struct_entries.py", "aletheia.client._ffi", "KernelResponse"),
         ("test_ffi_struct_entries.py", "aletheia.client._ffi", "parse_json_object"),
@@ -417,6 +440,12 @@ _ALLOWED: frozenset[PrivateImport] = frozenset(
         # answers: its code is no error code, so the entry's quote of its
         # arguments is read there, before the binding refuses the code.
         ("test_ffi_backend_stand_ins.py", "aletheia.client._ffi", "take_error_envelope"),
+        # The recording stand-in is bound as the loader binds a library, and read
+        # as the typed view of its entries with the ones it adds to keep its record.
+        ("_stand_in.py", "aletheia.client._entries", "AletheiaLibrary"),
+        ("_stand_in.py", "aletheia.client._entries", "SessionAddress"),
+        # An entry reached by name is opened through the loader's own binding.
+        ("_c_entries.py", "aletheia.client._ffi", "configure_ffi_signatures"),
         ("test_start_runtime.py", "aletheia.client._ffi", "take_error_envelope"),
         # The runtime's command-line builder, read as a table as the peer
         # bindings' tests read theirs, and the override type it takes.

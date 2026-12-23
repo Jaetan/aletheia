@@ -18,7 +18,8 @@ from typing import TYPE_CHECKING, NewType, Self
 import pytest
 
 from tools import _warm
-from tools._warm import LoadResult, describe_exit, read_load, run_warm_gate
+from tools._common import OutputLine
+from tools._warm import LoadResult, describe_exit, drain, read_load, run_warm_gate
 
 from aletheia.common_types import ExitStatus, Prose
 
@@ -87,6 +88,20 @@ def test_describe_exit_keeps_the_last_five_lines() -> None:
     assert describe_exit(ExitStatus(1), output) == (
         "exit status 1; its error output ends: line 4 | line 5 | line 6 | line 7 | line 8"
     )
+
+
+@pytest.mark.parametrize(
+    "output",
+    [[OutputLine("first\n"), OutputLine("second\n")], [], None],
+    ids=["two", "none", "no pipe"],
+)
+def test_a_drained_output_gives_its_lines_and_then_its_end(
+    output: list[OutputLine] | None,
+) -> None:
+    """Each line keeps its order and its text, and the end follows even where no line came."""
+    given: list[OutputLine | None] = []
+    drain(output, given.append)
+    assert given == [*(output or []), None]
 
 
 def test_describe_exit_without_error_output_names_the_status_alone() -> None:

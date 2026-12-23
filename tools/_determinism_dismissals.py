@@ -16,8 +16,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple
 
-from tools._common import RelPath
-from tools._determinism_syntax import CPP, GO, PYTHON, RUST, BindingName, NetWord
+from tools._common import BindingName, RelPath
+from tools._determinism_syntax import CPP, GO, PYTHON, RUST, NetWord
 
 from aletheia.common_types import Prose
 

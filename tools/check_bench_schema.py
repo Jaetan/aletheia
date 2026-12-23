@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, NamedTuple, NewType, cast
 
 import yaml
 
+from tools._common import BindingName
 from tools._progress import reported, reporting
 
 from aletheia.common_types import Prose
@@ -100,12 +101,10 @@ ONE_LANE_ARGS = [
 ]
 
 
-# A shell variable a lane of the runner fills, a binding as the schema names
-# it, a benchmark mode, a flag a harness takes, the runner's text, the word a
-# lane passes after a flag (a count or a variable) and a line of the gate's
-# verdict.
+# A shell variable a lane of the runner fills, a benchmark mode, a flag a
+# harness takes, the runner's text, the word a lane passes after a flag (a
+# count or a variable) and a line of the gate's verdict.
 LaneVariable = NewType("LaneVariable", str)
-BindingName = NewType("BindingName", str)
 ModeName = NewType("ModeName", str)
 Flag = NewType("Flag", str)
 ShellText = NewType("ShellText", str)
@@ -134,14 +133,14 @@ def _told(arm: ShellText) -> dict[Flag, CountWord]:
     """
     words = re.sub(r"#[^\n]*", "", arm)
     told: dict[Flag, CountWord] = {}
-    for flag, count in re.findall(
+    for passed in re.finditer(
         r'(--[a-z][a-z0-9-]*)(?:\s+("?\$\{?[A-Z][A-Z0-9_]*\}?"?|[0-9]+))?', words
     ):
-        word = count.strip('"')
+        word = (passed[2] or "").strip('"')
         # One spelling for a variable, braced or not: the word is what it names.
         if word.startswith("$"):
             word = "$" + word.strip("${}")
-        told[Flag(flag)] = CountWord(word)
+        told[Flag(passed[1])] = CountWord(word)
     return told
 
 
@@ -557,6 +556,13 @@ def _self_test(schema: dict[object, object]) -> int:
     return 0
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    self_test: bool
+    built: bool
+
+
 def main() -> int:
     """Parse args, run the self-test or the cross-binding conformance check."""
     parser = argparse.ArgumentParser(description="Cross-binding benchmark-schema gate")
@@ -570,12 +576,12 @@ def main() -> int:
         + "in the benchmark workflow, which builds all four in the same job."
     )
     parser.add_argument("--built", action="store_true", help=built_help)
-    args = parser.parse_args()
+    args = parser.parse_args(namespace=_Options())
 
     raw: object = yaml.safe_load(SCHEMA_PATH.read_text(encoding="utf-8"))
     schema = _obj_map(raw)
 
-    if bool(args.self_test):
+    if args.self_test:
         return _self_test(schema)
 
     lane_findings: list[Finding] = []
@@ -592,7 +598,7 @@ def main() -> int:
                 ShellText(RUNNER_PATH.read_text(encoding="utf-8")), mode, pinned
             )
         )
-    run_errors, notices = check_all(schema, built=bool(args.built))
+    run_errors, notices = check_all(schema, built=args.built)
     errors = [*lane_findings, *run_errors]
     for notice in notices:
         _out(f"  {notice}")
