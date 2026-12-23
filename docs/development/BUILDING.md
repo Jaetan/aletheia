@@ -33,7 +33,7 @@ Every build uses one Go, one Rust and one clang. Go is the version `.go-version`
 ### System requirements
 
 - **OS**: Linux, macOS, or Windows with WSL2
-- **RAM**: 4GB recommended. A cold build peaks around 1.5GB (measured): the MAlonzo compile runs as a single GHC `--make` process, so workers do not stack, heap-capped at 3GB via `-M3G`. Ad-hoc `agda` type-checking is capped at 16GB (`-M16G`) only as a runaway-elaboration tripwire, not memory you must provision.
+- **RAM**: 4GB recommended. A cold build peaks around 1.6GB (measured): one GHC process compiles up to 8 MAlonzo modules at once, so they share its heap, capped at 3GB via `-M3G`. Ad-hoc `agda` type-checking is capped at 16GB (`-M16G`) only as a runaway-elaboration tripwire, not memory you must provision.
 - **Disk**: ~2GB for dependencies and build artifacts
 
 ### System libraries
@@ -569,7 +569,7 @@ cd go && go test ./aletheia/ -v -count=1 -race
 |---|---|---|
 | No-op (nothing changed) | ~0.1s | Shake digests the sources, sees no change, does nothing |
 | One-module edit | ~12s | Agda regenerates the affected MAlonzo `.hs`; cabal/GHC recompiles only that module + relinks |
-| Cold (`clean` first) | ~2m on a 24-core host | Every MAlonzo module compiles through GHC; a truly first-ever build also type-checks the Agda standard library (~20s, cached in `~/.agda` thereafter) |
+| Cold (`clean` first) | ~2.5m with 20 CPUs | Every MAlonzo module compiles through GHC, up to 8 at once, and a pass of its own links them, so the library's bytes do not depend on which finished first; a truly first-ever build also type-checks the Agda standard library (~20s, cached in `~/.agda` thereafter) |
 
 **How the graph stays honest.** The `libaletheia-ffi.so` Shake rule depends on the `.agda` *sources* (content-hashed via `ChangeModtimeAndDigest`), on `aletheia.agda-lib` (the stdlib pin + `--erasure` flag), and on the FFI shim + `aletheia.cabal`, **not** on the generated MAlonzo `.hs`, which have no producing rule and so cannot be digested at the right moment. cabal then owns the `.hs → .so` edge incrementally via GHC's content-hash recompilation checker: no `touch`, no `rm -rf`. The full rationale lives in the "Development Workflow" notes in [`CLAUDE.md`](../../CLAUDE.md).
 
