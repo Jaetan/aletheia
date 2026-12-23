@@ -182,9 +182,9 @@ def test_the_timeout_ceiling_is_read_before_the_count() -> None:
 
 
 # A stand-in for cargo-mutants on the test's thread, installed where the lane
-# calls the tool.  The listing gives ten mutants of the crate, dealt
-# round-robin to the shards as cargo-mutants deals them: enough that each of a
-# split sweep's eight shards gets one.  A shard's sweep records the directory
+# calls the tool.  The listing gives more mutants of the crate than the jobs of
+# a split sweep have shards, dealt round-robin to the shards as cargo-mutants
+# deals them, so each shard gets one.  A shard's sweep records the directory
 # it ran in and the source it found there, writes a mutant into that source as
 # the real tool does, and reports its share of the mutants caught.
 
@@ -206,7 +206,9 @@ def _listed_mutant(line: mutation_rust.SourceIndex) -> mutation_rust.ListedMutan
     )
 
 
-_LISTED = [_listed_mutant(mutation_rust.SourceIndex(line)) for line in range(1, 11)]
+_JOBS = tuple(mutation_rust.RustJob(number) for number in range(1, mutation_rust.RUST_JOBS + 1))
+_JOBS_SHARDS = mutation_rust.RUST_JOBS * mutation_rust.RUST_JOB_SHARDS
+_LISTED = [_listed_mutant(mutation_rust.SourceIndex(line)) for line in range(1, _JOBS_SHARDS + 3)]
 
 
 @dataclass(frozen=True)
@@ -366,7 +368,7 @@ def test_the_sweep_mutates_a_copy_of_the_tree_as_it_stands(
     artifacts = tmp_path / "artifacts"
     report = mutation_rust.run_rust(artifacts, executor=DrivenExecutor)
     assert report.error is None
-    assert (report.killed, report.survived) == (10, 0)
+    assert (report.killed, report.survived) == (len(_LISTED), 0)
     # A copy of the tree was asked for each shard, and each shard swept its own copy's crate.
     assert lane.copies.asked == [repo, repo]
     crates = [copy / mutation_rust.CRATE for copy in lane.copies.made]
@@ -470,46 +472,45 @@ def _merge(jobs: Path, monkeypatch: pytest.MonkeyPatch, out: Path) -> MutationRe
     return mutation_rust.run_rust(out, executor=DrivenExecutor)
 
 
-def test_a_job_sweeps_its_four_of_the_jobs_eight_shards(
+def test_a_job_sweeps_its_four_of_the_jobs_shards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Job two takes shards four to seven of eight, whatever CPUs it has, and keeps the listing."""
+    """Job two takes shards four to seven of sixteen, whatever its CPUs, and keeps the listing."""
     lane = _sweepable(tmp_path, monkeypatch)
     report = _job(tmp_path / "jobs", monkeypatch, mutation_rust.RustJob(2))
     assert report.error is None
     assert report.binding == "rust-2"
     artifacts = next((tmp_path / "jobs").rglob(mutation_rust.RUST_LISTING)).parent
     dealt = sorted(path.read_text() for path in (artifacts / "rust").glob("shard-*/shard.txt"))
-    assert dealt == ["4/8", "5/8", "6/8", "7/8"]
+    assert dealt == ["4/16", "5/16", "6/16", "7/16"]
     shards = [run.after(CommandWord("--shard")) for run in lane.cargo.sweeps]
-    assert shards == ["4/8", "5/8", "6/8", "7/8"]
+    assert shards == ["4/16", "5/16", "6/16", "7/16"]
     assert lane.copies.asked == [lane.repo] * mutation_rust.RUST_JOB_SHARDS
 
 
 def test_the_jobs_merge_into_the_whole_sweep(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The jobs' eight shards merge into the outcomes and the verdict one whole sweep gives."""
+    """The jobs' shards merge into the outcomes and the verdict one whole sweep gives."""
     lane = _sweepable(tmp_path, monkeypatch)
     jobs = tmp_path / "jobs"
-    assert _job(jobs, monkeypatch, mutation_rust.RustJob(1)).error is None
-    assert _job(jobs, monkeypatch, mutation_rust.RustJob(2)).error is None
+    assert [_job(jobs, monkeypatch, job).error for job in _JOBS] == [None] * len(_JOBS)
     merged = _merge(jobs, monkeypatch, tmp_path / "out")
     assert merged.error is None
     assert merged.binding == "rust"
-    assert (merged.killed, merged.survived) == (10, 0)
+    assert (merged.killed, merged.survived) == (len(_LISTED), 0)
     outcomes = json.loads((tmp_path / "out" / mutation_rust.OUTCOMES).read_text(encoding="utf-8"))
-    assert outcomes["total_mutants"] == 10
+    assert outcomes["total_mutants"] == len(_LISTED)
     # The merge reads the commit of the tree it merges for.
     assert lane.commit.asked == [lane.repo]
 
 
-def _two_jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Sweep both jobs, giving the directory they landed under."""
+def _every_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Sweep every job, giving the directory they landed under."""
     _ = _sweepable(tmp_path, monkeypatch)
     jobs = tmp_path / "jobs"
-    _ = _job(jobs, monkeypatch, mutation_rust.RustJob(1))
-    _ = _job(jobs, monkeypatch, mutation_rust.RustJob(2))
+    for job in _JOBS:
+        _ = _job(jobs, monkeypatch, job)
     return jobs
 
 
@@ -517,7 +518,7 @@ def test_jobs_that_listed_different_mutants_are_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Shards dealt from two listings are not one sweep's, however they add up."""
-    jobs = _two_jobs(tmp_path, monkeypatch)
+    jobs = _every_job(tmp_path, monkeypatch)
     listing = next(jobs.rglob(mutation_rust.RUST_LISTING))
     _ = listing.write_text("[]", encoding="utf-8")
     merged = _merge(jobs, monkeypatch, tmp_path / "out")
@@ -529,7 +530,7 @@ def test_a_job_of_another_commit_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A job left from an earlier push is no part of this commit's sweep."""
-    jobs = _two_jobs(tmp_path, monkeypatch)
+    jobs = _every_job(tmp_path, monkeypatch)
     summary = next(jobs.glob("mutation-rust-2/*/summary.json"))
     _ = summary.write_text(json.dumps({"commit": "0000000", "runs": [{"binding": "rust-2"}]}))
     merged = _merge(jobs, monkeypatch, tmp_path / "out")
@@ -542,7 +543,7 @@ def test_a_shard_missing_from_the_jobs_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A job that stopped short leaves a shard no merge can count, so the merge says which."""
-    jobs = _two_jobs(tmp_path, monkeypatch)
+    jobs = _every_job(tmp_path, monkeypatch)
     next(jobs.rglob("shard-5/mutants.out/outcomes.json")).unlink()
     merged = _merge(jobs, monkeypatch, tmp_path / "out")
     assert merged.error is not None
@@ -552,11 +553,10 @@ def test_a_shard_missing_from_the_jobs_is_refused(
 def test_a_stage_that_is_no_job_is_an_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A third job of two would deal shards the merge never reads."""
-    monkeypatch.setenv(mutation_rust.RUST_STAGE_ENV, "3")
+    """A job past the last would deal shards the merge never reads."""
+    monkeypatch.setenv(mutation_rust.RUST_STAGE_ENV, str(mutation_rust.RUST_JOBS + 1))
     report = mutation_rust.run_rust(tmp_path, executor=DrivenExecutor)
-    assert report.error is not None
-    assert mutation_rust.RUST_STAGE_ENV in report.error
+    assert report.error == "ALETHEIA_MUTATION_RUST_STAGE='5' is not a job of 1 to 4 or 'merge'"
 
 
 def test_a_job_is_recorded_and_never_judged() -> None:

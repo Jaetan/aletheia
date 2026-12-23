@@ -31,7 +31,7 @@ flag from it, or the toolchain moves (``tools/pin_scope.py``).
   command.
 
 The IR is emitted with the compile command a configured mutation tree records
-for the unit, the first of ``cpp/build-mutation`` and its three slices holding
+for the unit, the first of ``cpp/build-mutation`` and its slices' trees holding
 ``compile_commands.json``, with ``MULL_CONFIG`` naming the whole configuration
 so every mutator fires whatever tree the command came from.
 
@@ -59,6 +59,7 @@ from typing import TYPE_CHECKING, NamedTuple, NewType, TypedDict, cast
 
 from tools._common import RelPath, emit, find_executable, git_toplevel, run_capture
 from tools._progress import reporting
+from tools.mutation_cpp_legs import CppLeg, sliced_legs
 from tools.pin_scope import PinGate, gate_runs
 
 from aletheia.common_types import ExitStatus, Prose
@@ -108,12 +109,7 @@ IDENTIFIERS_UNIT = UnitName("json_parse.cpp")
 REACH_UNIT = UnitName("ffi_backend.cpp")
 MULL_CONFIG = RelPath("cpp/mull.yml")
 # The configured trees, in the order one is taken.
-MUTATION_TREES = (
-    RelPath("cpp/build-mutation"),
-    RelPath("cpp/build-mutation-1"),
-    RelPath("cpp/build-mutation-2"),
-    RelPath("cpp/build-mutation-3"),
-)
+MUTATION_TREES = tuple(RelPath(f"cpp/{leg.directory}") for leg in (CppLeg(), *sliced_legs()))
 COMPILE_DATABASE = "compile_commands.json"
 
 # A mutant identifier: mutator, path, start line and column, end line and

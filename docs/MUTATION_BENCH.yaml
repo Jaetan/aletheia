@@ -384,7 +384,7 @@ bindings:
       total_mutants: 1578
       # The suite runs each file's mutants cost, which is what the slices are
       # cut on: a CI leg builds one slice, and a slice is a set of files whose
-      # recorded figures add up to about a third of the total.  A suite run is
+      # recorded figures add up to about an equal share.  A suite run is
       # a mutant's run time divided by its leg's unmutated run, a unit that
       # holds a file's figure across the CI runners its leg draws but not
       # across hosts: over three pairs of CI runs, each pair sweeping one
@@ -394,8 +394,11 @@ bindings:
       # the CI one, so the figures are taken from CI.  Dividing by the leg's
       # own unmutated run takes out the runner's speed, a mutant's cost
       # varying by file, a killed run ending at its first failed assertion.
-      # Taken from the legs of heavy lanes run 38830396017 by the merge's own
-      # computation, which writes the same figures to cpp-runs.json.
+      # Taken from the legs of heavy lanes run 51045821412 by the merge's own
+      # computation, which writes such figures to cpp-runs.json, with one
+      # change: that run had the reply-place tests ahead of the loaders' tests,
+      # so each of its runs that got past them is counted less their part of a
+      # suite run, 0.33.
       #
       # They are a measurement and they age in one direction: adding code adds
       # mutants, nothing refuses that, and the slices drift out of balance
@@ -408,41 +411,47 @@ bindings:
       # a slice, because the partition is computed over every tracked file of
       # the library and not over this list.
       runs_by_file:
-        cpp/benchmarks/benchmark_output.cpp: 0.2
-        cpp/benchmarks/measure.hpp: 0.1
-        cpp/benchmarks/report_flush.hpp: 0.1
-        cpp/benchmarks/stability_report.hpp: 0.6
-        cpp/benchmarks/stability_snapshot.hpp: 3.5
+        cpp/benchmarks/benchmark_output.cpp: 0.3
+        cpp/benchmarks/measure.hpp: 0.3
+        cpp/benchmarks/report_flush.hpp: 0.2
+        cpp/benchmarks/stability_report.hpp: 1.1
+        cpp/benchmarks/stability_snapshot.hpp: 5.3
         cpp/include/aletheia/backend.hpp: 0.0
-        cpp/include/aletheia/check.hpp: 0.2
-        cpp/include/aletheia/client.hpp: 0.0
-        cpp/include/aletheia/detail/cache_keys.hpp: 0.2
-        cpp/include/aletheia/detail/rational_renderer.hpp: 0.0
-        cpp/include/aletheia/error.hpp: 0.0
-        cpp/include/aletheia/log.hpp: 0.2
-        cpp/include/aletheia/ltl.hpp: 0.0
-        cpp/include/aletheia/response.hpp: 0.0
-        cpp/include/aletheia/types.hpp: 0.2
+        cpp/include/aletheia/client.hpp: 0.1
+        cpp/include/aletheia/detail/cache_keys.hpp: 0.3
+        cpp/include/aletheia/error.hpp: 0.1
+        cpp/include/aletheia/log.hpp: 0.4
+        cpp/include/aletheia/ltl.hpp: 0.1
+        cpp/include/aletheia/response.hpp: 0.1
+        cpp/include/aletheia/types.hpp: 0.8
         cpp/src/backend.cpp: 0.2
         cpp/src/checked.cpp: 0.1
-        cpp/src/client.cpp: 8.6
-        cpp/src/client_stream.cpp: 1.4
-        cpp/src/dbc.cpp: 0.5
+        cpp/src/client.cpp: 12.5
+        cpp/src/client_stream.cpp: 6.0
+        cpp/src/dbc.cpp: 0.9
+        cpp/src/detail/bad_alloc.hpp: 0.0
         cpp/src/detail/dl_symbol.cpp: 0.0
         cpp/src/detail/ffi_abi.hpp: 0.0
-        cpp/src/detail/ffi_logic.cpp: 0.8
-        cpp/src/detail/json_parse_helpers.hpp: 0.1
-        cpp/src/detail/loader_utils.cpp: 2.3
-        cpp/src/detail/loader_utils.hpp: 1.1
-        cpp/src/enrich.cpp: 0.0
-        cpp/src/excel.cpp: 19.5
-        cpp/src/ffi_backend.cpp: 3.7
-        cpp/src/json_parse.cpp: 1.8
-        cpp/src/json_parse_dbc.cpp: 0.4
-        cpp/src/json_serialize.cpp: 0.2
-        cpp/src/rational_renderer.cpp: 2.2
-        cpp/src/types.cpp: 0.0
-        cpp/src/yaml.cpp: 24.7
+        cpp/src/detail/ffi_logic.cpp: 1.1
+        cpp/src/detail/kernel_library.hpp: 0.0
+        cpp/src/detail/kernel_value.hpp: 0.2
+        cpp/src/detail/loader_utils.cpp: 6.3
+        cpp/src/detail/loader_utils.hpp: 4.8
+        cpp/src/detail/reply_shape.hpp: 2.0
+        cpp/src/detail/rts_init.cpp: 0.0
+        cpp/src/enrich.cpp: 0.7
+        cpp/src/excel.cpp: 43.5
+        cpp/src/ffi_backend.cpp: 4.0
+        cpp/src/json_parse.cpp: 2.9
+        cpp/src/json_parse_dbc.cpp: 0.2
+        cpp/src/json_serialize.cpp: 0.6
+        cpp/src/property_check.cpp: 1.9
+        cpp/src/rational_renderer.cpp: 2.9
+        cpp/src/reply_shape.cpp: 0.8
+        cpp/src/runtime_start.cpp: 1.5
+        cpp/src/types.cpp: 0.1
+        cpp/src/wide_json.cpp: 2.5
+        cpp/src/yaml.cpp: 24.2
       timeouts: 0
       score_pct: 99.6
       run_at: "2026-11-16"

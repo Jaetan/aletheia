@@ -9,6 +9,8 @@
 // "reply <path>: expected <what>, got <what came>" naming the broken place.
 // The cases and the breaks are those of the Python binding's
 // test_reply_places_refused_where_broken.py.
+// The cost is the number of broken copies, so the mutation binary runs these
+// tests after every other ([costly], tools/mutation_cpp_order.py).
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -655,7 +657,7 @@ static auto proof_paths() -> std::map<std::string, std::set<std::string>> {
 // A reader accepts each broken place of a real reply or refuses it as
 // "reply <path>: expected ..., got ..." naming the place.
 TEST_CASE("a broken reply place is accepted or refused in the one form",
-          "[integration][reply_shape]") {
+          "[integration][reply_shape][costly]") {
     auto const replies = kernel_replies();
     for (auto const& c : cases()) {
         auto const lines = out_of_form(c, replies.at(c));
@@ -667,7 +669,7 @@ TEST_CASE("a broken reply place is accepted or refused in the one form",
 
 // Each path of the reply proof's three tables is broken in some case's reply.
 TEST_CASE("every place the reply proof names is broken by some case",
-          "[integration][reply_shape]") {
+          "[integration][reply_shape][costly]") {
     auto const tables = proof_paths();
     auto const names = tables | std::views::keys | std::ranges::to<std::vector<std::string>>();
     REQUIRE(names == std::vector<std::string>{"replyNonEmpty", "replyRange", "replyText"});

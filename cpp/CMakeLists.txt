@@ -613,7 +613,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL
         # FFI-boundary guards are exercised by the integration suites, which
         # the normal build runs as a binary of their own; the mutation build
         # folds them in so those guards' mutants are killed.  The suite's
-        # size-bound unit is folded in last of all, below.
+        # size-bound and reply-place units are folded in last of all, below.
         target_sources(unit_tests PRIVATE
             tests/integration_tests.cpp
             tests/integration_tests_backend.cpp
@@ -621,8 +621,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL
             tests/integration_tests_nested_mux.cpp
             tests/integration_tests_end_of_stream.cpp
             tests/integration_tests_geometry.cpp
-            tests/integration_tests_wide_numbers.cpp
-            tests/integration_tests_reply_places.cpp)
+            tests/integration_tests_wide_numbers.cpp)
         target_link_libraries(unit_tests PRIVATE Threads::Threads)
         # The two loaders reach the binary only through their own suites: the
         # library links statically here, so an object no test references is
@@ -697,8 +696,8 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL
     set_tests_properties(unit_tests PROPERTIES ENVIRONMENT "${ALETHEIA_TEST_REPO_ROOT}")
 
     # Integration tests (real .so, Catch2, threads for concurrent test). The
-    # size-bound tests are their own unit, which the mutation binary takes
-    # last (below).
+    # size-bound tests and the reply-place tests are each their own unit, which
+    # the mutation binary takes last (below).
     add_executable(integration_tests
         tests/integration_tests.cpp
         tests/integration_tests_backend.cpp
@@ -868,8 +867,8 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL
     endif()
 
     # The tests whose cost is the input's, a DBC with one list past a size
-    # bound or text at the cap through the kernel, are the last tests of
-    # unit_tests, after the long-number case that closes
+    # bound, text at the cap through the kernel or every broken copy of the
+    # kernel's replies, are the last tests of unit_tests, after the long-number case that closes
     # tests/fresh_process_tests.cpp: the mutation lane runs the binary in link order
     # (--order decl) and ends a run at its first failing assertion (--abort),
     # so every mutant a later test kills pays for the tests ahead of it. The
@@ -879,7 +878,9 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL
     # whose cost is its input's.
     target_sources(unit_tests PRIVATE tests/unit_tests_input_cap.cpp)
     if(ALETHEIA_MUTATION)
-        target_sources(unit_tests PRIVATE tests/integration_tests_size_bounds.cpp)
+        target_sources(unit_tests PRIVATE
+            tests/integration_tests_size_bounds.cpp
+            tests/integration_tests_reply_places.cpp)
     endif()
 
     # Cross-binding integration. Counterpart of

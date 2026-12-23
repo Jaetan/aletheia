@@ -156,6 +156,6 @@ def test_the_slices_partition_the_domain(monkeypatch: pytest.MonkeyPatch) -> Non
         assert not set(claimed) & set(held)
         claimed_by_slice.append(claimed)
     assert sorted(path for claimed in claimed_by_slice for path in claimed) == sorted(_DOMAIN)
-    # Cut on the weights: the 28 runs fall 10, 9 and 9, where a cut on names gives 12, 7 and 9.
+    # Cut on the weights: the 28 runs fall 14 and 14, where a cut on names gives 16 and 12.
     loads = [sum(weights[path] for path in claimed) for claimed in claimed_by_slice]
-    assert sorted(loads) == [9, 9, 10]
+    assert sorted(loads) == [14, 14]

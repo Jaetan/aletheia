@@ -46,19 +46,18 @@ if TYPE_CHECKING:
 # What one planted Elements report says: each file's mutants, by identifier.
 type PlantedFiles = Mapping[MullPath, Sequence[MutantId]]
 
-_SLICE_REPORTS = [ReportName(f"{CppLeg(number).report_name}.json") for number in (1, 2, 3)]
+_SLICE_REPORTS = [ReportName(f"{CppLeg(number).report_name}.json") for number in (1, 2)]
 _WHOLE_REPORT = ReportName(CPP_WHOLE_CENSUS)
 
-# The files of a tree of three slices, one per slice.
+# The files of a tree of two slices.
 _A = MullPath("/t/cpp/src/a.cpp")
 _B = MullPath("/t/cpp/src/b.cpp")
 _C = MullPath("/t/cpp/src/c.cpp")
 
-# Three slices that partition the three files, and the whole tree's census of them.
+# Two slices that partition the three files, and the whole tree's census of them.
 _SLICES: list[PlantedFiles] = [
     {_A: [MutantId("m:a:1"), MutantId("m:a:2")]},
-    {_B: [MutantId("m:b:1")]},
-    {_C: [MutantId("m:c:1")]},
+    {_B: [MutantId("m:b:1")], _C: [MutantId("m:c:1")]},
 ]
 _WHOLE: PlantedFiles = {
     _A: [MutantId("m:a:1"), MutantId("m:a:2")],
@@ -128,7 +127,6 @@ def test_every_report_is_found_once_wherever_it_lies(tmp_path: Path) -> None:
     assert dict(found) == {
         _SLICE_REPORTS[0]: legs_dir / "cpp-mull-1" / "cpp-mull-1.json",
         _SLICE_REPORTS[1]: legs_dir / "cpp-mull-2" / "cpp-mull-2.json",
-        _SLICE_REPORTS[2]: legs_dir / "cpp-mull-3" / "cpp-mull-3.json",
         _WHOLE_REPORT: legs_dir / "cpp-mull-1" / CPP_WHOLE_CENSUS,
     }
 
@@ -145,7 +143,7 @@ def test_a_missing_slice_report_is_named_with_the_stage_that_writes_it(tmp_path:
 def test_a_census_present_twice_is_named_with_the_face_that_writes_it(tmp_path: Path) -> None:
     """Two copies of the census is no census: the refusal names the face that writes it."""
     legs_dir = _plant(tmp_path, _SLICES, _WHOLE)
-    _ = (legs_dir / "cpp-mull-3" / _WHOLE_REPORT).write_text(_elements(_WHOLE), encoding="utf-8")
+    _ = (legs_dir / "cpp-mull-2" / _WHOLE_REPORT).write_text(_elements(_WHOLE), encoding="utf-8")
     assert find_reports(legs_dir) == Prose(
         f"2 copies of {CPP_WHOLE_CENSUS} under {legs_dir}, wanted one: "
         + "run --census in the first leg"
@@ -158,8 +156,7 @@ def test_slices_that_union_to_the_census_pass_naming_their_sizes(
     """Slices unioning to exactly the census pass, each slice's count and the whole's printed."""
     assert compare(_plant(tmp_path, _SLICES, _WHOLE)) == ExitStatus(0)
     assert (
-        capsys.readouterr().out
-        == f"{GATE}: slices of 2, 1, 1 union to the whole tree's 4 mutants\n"
+        capsys.readouterr().out == f"{GATE}: slices of 2, 2 union to the whole tree's 4 mutants\n"
     )
 
 
@@ -169,8 +166,7 @@ def test_a_slice_carrying_a_mutant_the_census_lacks_fails(
     """A mutant a slice carries that the whole tree does not is a renamed mutant, refused."""
     slices: list[PlantedFiles] = [
         _SLICES[0],
-        {_B: [MutantId("m:b:1"), MutantId("m:b:9")]},
-        _SLICES[2],
+        {_B: [MutantId("m:b:1"), MutantId("m:b:9")], _C: [MutantId("m:c:1")]},
     ]
     assert compare(_plant(tmp_path, slices, _WHOLE)) == ExitStatus(1)
     assert capsys.readouterr().out == (
@@ -196,13 +192,12 @@ def test_a_mutant_two_slices_carry_is_the_union_s_refusal(
 ) -> None:
     """A file no slice held out arrives from every slice, and the union refuses it first."""
     slices: list[PlantedFiles] = [
-        _SLICES[0],
-        {_B: [MutantId("m:b:1")], _C: [MutantId("m:c:1")]},
-        _SLICES[2],
+        {**_SLICES[0], _C: [MutantId("m:c:1")]},
+        _SLICES[1],
     ]
     assert compare(_plant(tmp_path, slices, _WHOLE)) == ExitStatus(1)
     assert capsys.readouterr().out.startswith(
-        f"{GATE}: slices 2 and 3 both carry m:c:1 in /t/cpp/src/c.cpp: "
+        f"{GATE}: slices 1 and 2 both carry m:c:1 in /t/cpp/src/c.cpp: "
     )
 
 
@@ -211,11 +206,11 @@ def test_a_missing_report_is_no_answer(
 ) -> None:
     """With a slice's report missing the comparison reaches no claim."""
     legs_dir = _plant(tmp_path, _SLICES, _WHOLE)
-    (legs_dir / "cpp-mull-3" / "cpp-mull-3.json").unlink()
+    (legs_dir / "cpp-mull-2" / "cpp-mull-2.json").unlink()
     assert compare(legs_dir) == ExitStatus(2)
     assert capsys.readouterr().out == (
-        f"{GATE}: 0 copies of cpp-mull-3.json under {legs_dir}, wanted one: "
-        + "run the lane at stage 3\n"
+        f"{GATE}: 0 copies of cpp-mull-2.json under {legs_dir}, wanted one: "
+        + "run the lane at stage 2\n"
     )
 
 
@@ -516,8 +511,8 @@ def test_each_slice_is_built_as_its_leg_builds_and_their_union_held_to_the_censu
     lane = _lane(monkeypatch, tmp_path)
     artifact_dir = _record_census(tmp_path)
     assert dry_run_slices() == ExitStatus(0)
-    legs = [CppLeg(number) for number in (1, 2, 3)]
-    build_dirs = [tmp_path / "cpp" / f"build-mutation-{number}" for number in (1, 2, 3)]
+    legs = [CppLeg(number) for number in (1, 2)]
+    build_dirs = [tmp_path / "cpp" / f"build-mutation-{number}" for number in (1, 2)]
     assert lane.configured == list(zip(legs, build_dirs, strict=True))
     assert [paths.build_dir for _cmake, paths in lane.built] == build_dirs
     assert [leg for leg, _report_dir in lane.dry_runs] == legs
@@ -528,8 +523,7 @@ def test_each_slice_is_built_as_its_leg_builds_and_their_union_held_to_the_censu
     assert not any(report_dir.exists() for _leg, report_dir in lane.dry_runs)
     assert list(artifact_dir.iterdir()) == [artifact_dir / CPP_WHOLE_CENSUS]
     assert (
-        capsys.readouterr().out
-        == f"{GATE}: slices of 2, 1, 1 union to the whole tree's 4 mutants\n"
+        capsys.readouterr().out == f"{GATE}: slices of 2, 2 union to the whole tree's 4 mutants\n"
     )
 
 
@@ -537,7 +531,8 @@ def test_a_slice_whose_build_carries_what_the_census_lacks_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[Prose]
 ) -> None:
     """A mutant only a slice's build carries is refused, as the merge refuses it."""
-    carried = {**_CARRIED, CppLeg(2): {_B: [MutantId("m:b:1"), MutantId("m:b:9")]}}
+    renamed = {**_SLICES[1], _B: [MutantId("m:b:1"), MutantId("m:b:9")]}
+    carried = {**_CARRIED, CppLeg(2): renamed}
     _ = _lane(monkeypatch, tmp_path, _Answers(carried=carried))
     _ = _record_census(tmp_path)
     assert dry_run_slices() == ExitStatus(1)

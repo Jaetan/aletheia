@@ -174,7 +174,7 @@ def test_every_rust_job_is_one_lane_and_no_lane_sweeps_the_crate_whole() -> None
 def test_the_sweep_step_hands_each_lane_its_slice() -> None:
     """The runner reads its slice from the environment the sweep step sets.
 
-    Without it a leg sweeps the whole tree, three times over.
+    Without it every leg sweeps the whole tree.
     """
     sweeps = [step for step in _steps(_LANE_JOB) if "tools.mutation_run" in str(step.get("run"))]
     assert len(sweeps) == 1
@@ -185,7 +185,7 @@ def test_the_sweep_step_hands_each_lane_its_slice() -> None:
 
 
 def test_the_cpp_legs_keep_a_compiler_cache_of_their_own() -> None:
-    """Three legs build three slices, and the build is only affordable cached.
+    """Each leg builds its slice, and the build is only affordable cached.
 
     The cache is what the launcher's extra-files hashing makes safe, and
     nothing else here would notice its absence: without a directory, a key and

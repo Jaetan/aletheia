@@ -8,8 +8,9 @@ run in the order their units were linked (cpp/CMakeLists.txt), and under
 costs every test ahead of the one that kills it, and a test that takes seconds
 to build its input and kills few mutants is paid by every mutant the tests
 after it would have killed.  The tests whose cost is the input's, a DBC with
-one list past a size bound or text at the cap through the kernel, carry
-``COSTLY_TAG`` and are the last the binary lists.  Before a leg's runner
+one list past a size bound, text at the cap through the kernel or every broken
+copy of the kernel's replies, carry ``COSTLY_TAG`` and are the last the binary
+lists.  Before a leg's runner
 starts, the lane lists the binary's tests and refuses one that lists a tagged
 test ahead of an untagged one, or no tagged test at all, since a tag dropped
 from every test would otherwise pass in silence.

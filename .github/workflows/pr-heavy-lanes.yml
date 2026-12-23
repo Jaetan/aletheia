@@ -77,13 +77,13 @@ jobs:
   # observed survivors > the docs/MUTATION_BENCH.yaml baseline.  It runs once
   # per binding, in parallel: the four tools cost wildly different amounts and
   # a single job charges the slowest of them against a clock the others have
-  # already spent.  The C++ binding is three legs, each one slice of the
+  # already spent.  The C++ binding is one leg per slice of the
   # surface's mutants, and the `mutation merge` job below unions the slices
   # into the one C++ verdict; a leg judges no survivor, since it has not read
   # the rest of the surface, where the mutant it let live may die.
-  # The Go binding is two shards, each a part of the package's files, and the
-  # Python binding two, each a deal of its mutants; the same job unions each
-  # binding's into its one verdict.
+  # A Go shard is a part of the package's files, a Python shard a deal of its
+  # mutants, and a Rust job a part of the crate's listing; the same job unions
+  # each binding's into its one verdict.
   # The `mutation testing` job at the end of this file is what the main branch
   # ruleset requires; it is the one that reports these lanes.
   mutation-lane:
@@ -192,6 +192,28 @@ jobs:
             skip_go: '1'
             skip_cpp: '1'
             skip_rust: ''
+          - lane: rust-3
+            binding: rust
+            stage: ''
+            python_shard: ''
+            go_shard: ''
+            rust_job: '3'
+            timeout: 60
+            skip_python: '1'
+            skip_go: '1'
+            skip_cpp: '1'
+            skip_rust: ''
+          - lane: rust-4
+            binding: rust
+            stage: ''
+            python_shard: ''
+            go_shard: ''
+            rust_job: '4'
+            timeout: 60
+            skip_python: '1'
+            skip_go: '1'
+            skip_cpp: '1'
+            skip_rust: ''
           - lane: cpp-1
             binding: cpp
             stage: '1'
@@ -206,17 +228,6 @@ jobs:
           - lane: cpp-2
             binding: cpp
             stage: '2'
-            python_shard: ''
-            go_shard: ''
-            rust_job: ''
-            timeout: 60
-            skip_python: '1'
-            skip_go: '1'
-            skip_cpp: ''
-            skip_rust: '1'
-          - lane: cpp-3
-            binding: cpp
-            stage: '3'
             python_shard: ''
             go_shard: ''
             rust_job: ''
@@ -622,7 +633,7 @@ jobs:
         run: python/.venv/bin/python3 -m tools.check_mutmut_witness
 
       # Every shard count the Rust runner deals partitions the listing the
-      # pinned cargo-mutants gives, so the two jobs' shards are the whole
+      # pinned cargo-mutants gives, so the jobs' shards are the whole
       # surface once.  The gate reads the branch's diff against `main` and runs
       # only where it moved the pin, the runner, the gate or the scoping,
       # logging which; one job asks, since the listing is one.  Its cost is a
@@ -645,7 +656,7 @@ jobs:
           # Which slice of the surface this lane carries mutants for: the stage
           # names the slice, as the Go shard variable below names the Go
           # lane's part.  Empty means the whole lane, which no lane here runs,
-          # since the C++ binding is three legs and each leg one slice.
+          # since every C++ leg is one slice.
           ALETHEIA_MUTATION_CPP_STAGE: ${{ matrix.stage }}
           # Which deal of the Python mutants this lane tests: every shard makes
           # every mutant and tests its own, and the merge holds the shards to
@@ -655,9 +666,8 @@ jobs:
           # dry run's census of the package and cuts the files on it, every
           # shard the same way, and the merge holds the shards to that census.
           ALETHEIA_MUTATION_GO_STAGE: ${{ matrix.go_shard }}
-          # Which of the two Rust jobs this lane is: four of the eight shards
-          # the jobs deal, side by side, the merge holding all eight to one
-          # listing.
+          # Which of the Rust jobs this lane is: four of the shards the jobs
+          # deal, side by side, the merge holding them all to one listing.
           ALETHEIA_MUTATION_RUST_STAGE: ${{ matrix.rust_job }}
         run: python/.venv/bin/python3 -m tools.mutation_run
 
@@ -675,7 +685,7 @@ jobs:
         run: python/.venv/bin/python3 -m tools.check_mull_plugin_facts
 
       # The whole tree's census, taken on the first leg once its slice is
-      # swept: the `mutation merge` job below holds the three slices' union to
+      # swept: the `mutation merge` job below holds the slices' union to
       # it.  The step also holds the leg's own sweep report to a dry run of the
       # slice's tree, since a local run compares the slices' dry runs where the
       # merge compares their sweeps.  The gate reads the branch's diff against
@@ -821,7 +831,7 @@ jobs:
           ALETHEIA_MUTATION_RUST_JOBS: rust-jobs
         run: python/.venv/bin/python3 -m tools.mutation_run
 
-      # The three slices lose no mutant and rename none: their union is the
+      # The slices lose no mutant and rename none: their union is the
       # census the first leg took of the whole tree, which arrived among the
       # legs' reports.  The gate reads the branch's diff against `main` and
       # runs only where it moved what decides a slice's mutants, logging which;
