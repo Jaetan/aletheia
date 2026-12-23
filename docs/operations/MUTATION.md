@@ -89,16 +89,16 @@ baseline (`tools/mutation_python.py`).  The merge refuses a leg whose reports ar
 doubled, or whose summary records another commit.  The
 `mutation testing` check the branch ruleset requires reports those lanes and
 the merge: it passes only on the single result meaning every one of them
-finished clean, and refuses every other, a job killed by its own budget
-included.  Each run records its lanes' wall times under `elapsed_s` in
-`summary.json`, and the merge records each leg's in `cpp-legs.json` beside it,
-so a budget is set from a measurement: the lane's slowest recorded wall clock
-plus what its cache misses cost, the arithmetic beside each budget in the
-workflow.  Every lane uploads its report directory as an artifact whatever
-ended it.
+finished clean, and refuses every other, a job stopped at its limit
+included.  Every job of every workflow has one limit, 25 minutes with every
+cache empty (`python/tests/test_job_limits.py`), so a lane that nears it is cut
+in more parts and its limit never rises.  Each run records its lanes' wall
+times under `elapsed_s` in `summary.json`, and the merge records each leg's in
+`cpp-legs.json` beside it, so a cut is made from a measurement.  Every lane
+uploads its report directory as an artifact whatever ended it.
 
 The long-running commands stream their output rather than having it captured:
-a lane killed by its budget would otherwise take its entire log with it, and
+a lane stopped at its limit would otherwise take its entire log with it, and
 while it runs there would be no way to tell progress from a hang.
 
 ## Threshold model
@@ -451,8 +451,10 @@ C++ clang plugin `.so`.  The standard build (`cmake -B build`) also requires
 `clang++-23` (the project supports the latest stable Clang only; g++
 unsupported); the mutation lane uses the same `clang++-23` inside its
 dedicated tree, `cpp/build-mutation/`, a sliced leg's under
-`cpp/build-mutation-<n>/`.  CI caches the clang-23 debs, the from-source Mull
-build (keyed on the Mull tag + LLVM version) and, per leg, the compiler cache
+`cpp/build-mutation-<n>/`.  In CI one job of each run restores the from-source
+Mull build (keyed on its build script, its patches and the LLVM version) or
+makes it, and hands it to every C++ lane, so no lane builds it beside a sweep.
+CI also caches the clang-23 debs and, per leg, the compiler cache
 of its tree's objects under a cap the leg's own comment sizes from a
 measurement, `tools/mutation_ccache_evict.sh` evicting before the save every
 entry a build did not use unless a compile failed or nothing compiled; see
@@ -468,7 +470,8 @@ against `main` touches, and each CI lane installs only the toolchain its own
 sweep needs: the lane asks `tools/mutation_scope.py`, which reads that same
 scope, ahead of its install steps rather than after them. A change under the
 Agda kernel, the FFI shim, any module of this harness, the Mull build and its
-patches, the recorded baselines, a gate on a pinned tool's fact that a lane
+patches, the recorded baselines, the workflow the lanes run in or the one that
+prepares their kernel, a gate on a pinned tool's fact that a lane
 runs, or how such gates read the branch is every binding's change, and a push
 to `main`, whose diff is empty, sweeps every binding.
 Set `ALETHEIA_MUTATION_NO_DIFF_SCOPE=1` to sweep everything regardless.
@@ -490,9 +493,11 @@ The local run sweeps the C++ tree whole. Where the branch moves what the C++
 slicing rests on, or has nothing committed yet, it also builds and dry-runs
 each slice and holds their union to the whole tree's census, the comparison
 the `mutation merge` job makes of the legs' reports. Since that comparison
-reads dry runs where the merge reads sweeps, the census step also holds each
-sweep's own report to a dry run of the build it swept, in a local run and in
-CI's first C++ leg alike.
+reads dry runs where the merge reads sweeps, a sweep's own report is also held
+to a dry run of the build it swept: the whole tree's in a local run, and the
+first slice's in CI's first C++ leg.  CI records the whole tree's census in a
+lane of its own, `cpp-census`, which sweeps nothing and installs nothing where
+no pin of that gate moved.
 
 ### Per-binding directly
 

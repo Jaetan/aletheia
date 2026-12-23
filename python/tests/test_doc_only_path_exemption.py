@@ -14,23 +14,23 @@ it on every event a diff reaches it by.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import cast
 
 import yaml
+from _workflows import REQUIRED_CONTEXTS, ContextName, jobs_of, reported_names
 
 _WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 
-# The contexts the `main` ruleset requires (Settings, Rules, Rulesets; see
-# docs/development/BRANCH_PR_HYGIENE.md).  GitHub keeps the ruleset outside the
-# tree, so the names are stated here: a job of one of these names is what a path
-# filter must never be able to skip.
-_REQUIRED_CONTEXTS = frozenset({"tools/run_ci.py (all gates)", "mutation testing", "load scaling"})
-
 # The lanes that own no required context, by job name.  Each one builds the
 # whole tree and measures it, which a documentation change cannot move.
-_EXEMPT_LANES = frozenset({"reproducible-build", "stability bench (advisory)", "coverage floors"})
+_EXEMPT_LANES = frozenset(
+    {
+        ContextName("reproducible-build"),
+        ContextName("stability bench (advisory)"),
+        ContextName("coverage floors"),
+    }
+)
 
 # workflow_dispatch takes no path filter and is not asked for one: a manual run
 # is the escape hatch that reaches a lane whatever the diff.
@@ -60,18 +60,9 @@ def _ignored_paths(workflow: Workflow) -> dict[str, list[str]]:
     }
 
 
-def _job_names(workflow: Workflow) -> set[str]:
-    """Return every context the workflow reports: a job's ``name``, or its key.
-
-    A name written as an expression reports whichever of its quoted literals the
-    expression picks, so each of them counts as a name the workflow can report.
-    """
-    jobs = cast("dict[str, dict[str, object]]", workflow["jobs"])
-    spelled = [str(job.get("name", key)) for key, job in jobs.items()]
-    picked = [
-        literal for name in spelled if "${{" in name for literal in re.findall(r"'([^']*)'", name)
-    ]
-    return {*spelled, *picked}
+def _job_names(path: Path) -> set[ContextName]:
+    """Return every context a workflow's jobs can report."""
+    return {name for job_id, job in jobs_of(path).items() for name in reported_names(job_id, job)}
 
 
 def _files() -> list[Path]:
@@ -102,7 +93,7 @@ def test_every_documentation_exemption_in_the_tree_is_one_set() -> None:
 def test_no_file_carrying_the_exemption_defines_a_required_context() -> None:
     """A required context a path filter can skip is a context that cannot clear."""
     for path in _filtered_files():
-        required = _job_names(_workflow(path)) & _REQUIRED_CONTEXTS
+        required = _job_names(path) & REQUIRED_CONTEXTS
         assert not required, f"{path.name} is path-filtered and defines {sorted(required)}"
 
 
@@ -112,9 +103,7 @@ def test_the_lanes_no_check_requires_are_the_ones_a_documentation_change_skips()
     A filter on one event and not the other leaves half the cost standing.
     """
     filtered = _filtered_files()
-    homes = {
-        name: path for path in filtered for name in _job_names(_workflow(path)) & _EXEMPT_LANES
-    }
+    homes = {name: path for path in filtered for name in _job_names(path) & _EXEMPT_LANES}
     assert set(homes) == _EXEMPT_LANES, f"found {sorted(homes)} in a filtered workflow"
     for path in set(homes.values()):
         workflow = _workflow(path)

@@ -1,0 +1,382 @@
+# SPDX-FileCopyrightText: 2025 Nicolas Pelletier
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# What the other workflows' jobs rest on, made once per run: GHC and Agda, then
+# the kernel library.  Each workflow calls this one as its `prepare` job, and
+# its other jobs need that job, so none of them compiles Agda or the kernel
+# beside its own work, which would put it past its time limit whenever a cache
+# is empty.  The two are jobs of their own for the same reason: with every
+# cache empty, one job making both could pass the limit too.
+#
+# A caller's jobs take GHC and the cabal store from the caches this workflow
+# fills.  The workflows of one push fill them at the same time: one save of a
+# key wins, and a job of another workflow can look for the entry before that
+# save has ended.  So a run that made either hands both over in an artifact of
+# its own, `toolchain`, which a job takes where a cache misses.  The kernel's
+# tree is always the run's own artifact, `kernel-tree`.  Each artifact holds one
+# tar file, since an upload of loose files drops their permissions.
+#
+# A caller holds the preparation's result where it matters: GitHub skips a job
+# whose needed job failed, and the ruleset reads a skipped check as passed, so a
+# required check runs whatever became of the preparation and fails unless it
+# succeeded.
+
+name: Prepare
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  GHC_VERSION: '9.12.2'
+  AGDA_VERSION: '2.9.0'
+  STDLIB_VERSION: 'v2.4.1'
+
+# Every `run:` step of a job that checks out the tree runs under the watchdog
+# (tools/watch_step.py): `bash -e` as GitHub's own default shell runs it, its
+# output in the job log as it comes, its progress held, or exempt, as the step's
+# declaration in tools/_workflow_steps.py says.
+defaults:
+  run:
+    shell: python3.14 -m tools.watch_step {0}
+
+jobs:
+  # ── GHC and Agda ───────────────────────────────────────────────────────────
+  # Where the caches hold both the job looks them up and ends: every step after
+  # the lookups waits on their answer.
+  toolchain:
+    name: GHC and Agda
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - name: Set up GHC + cabal
+        run: |
+          set -euo pipefail
+          # Pin cabal to the legacy ~/.cabal layout.  cabal 3.12+ otherwise
+          # defaults to the XDG store (~/.local/state/cabal/store), which
+          # mismatches the cache path, PATH (~/.cabal/bin), and the
+          # IWYU reader's _store_package_db() (it links Agda from
+          # ~/.cabal/store/ghc-<ver>/package.db).  Export for later steps too.
+          echo "CABAL_DIR=${HOME}/.cabal" >> "${GITHUB_ENV}"
+          export CABAL_DIR="${HOME}/.cabal"
+          # The runner ships a root-owned ghcup (/usr/local/.ghcup), so ghcup's
+          # attempts to refresh its own cache-file timestamps warn with
+          # "setFileTimes: permission denied", which means nothing and teaches
+          # readers to ignore the log.  Take ownership first so the warning
+          # disappears and real warnings stay meaningful.  Tolerant: never fail
+          # the build over log hygiene if the path differs on a future runner.
+          sudo chown -R "$(id -un):$(id -gn)" /usr/local/.ghcup 2>/dev/null || true
+          ghcup install cabal 3.16.1.0 --set
+          ghc_dir="$(ghcup whereis basedir)/ghc/${GHC_VERSION}"
+          echo "GHC_DIR=${ghc_dir}" >> "${GITHUB_ENV}"
+          {
+            echo "${HOME}/.cabal/bin"
+            echo "${HOME}/.ghcup/bin"
+            echo "${ghc_dir}/bin"
+          } >> "${GITHUB_PATH}"
+
+      - name: Look GHC up in the cache
+        id: ghc-lookup
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.GHC_DIR }}
+          key: ghc${{ env.GHC_VERSION }}-noble-v2
+          lookup-only: true
+
+      - name: Look the cabal store up in the cache
+        id: store-lookup
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cabal/store
+            ~/.cabal/packages
+            ~/.cabal/bin
+          key: cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-${{ hashFiles('shake.cabal') }}-v3
+          lookup-only: true
+
+      - name: Do the caches hold both?
+        run: echo "TOOLCHAIN_CACHED=${{ steps.ghc-lookup.outputs.cache-hit == 'true' && steps.store-lookup.outputs.cache-hit == 'true' }}" >> "${GITHUB_ENV}"
+
+      # GHC is cached in the directory ghcup installs it to: installing the
+      # bindist was 92 s of the 104 s this setup took on every job of run
+      # 36804855030, and the installed directory compresses to 292 MiB
+      # (zstd, measured on the same bindist).  Its place is ghcup's own,
+      # read from ghcup above, because everything built with the compiler
+      # records its path, and those artifacts come from other caches: the
+      # kernel library's RUNPATH names GHC's library directory, and cabal's
+      # configurations name its programs, so a compiler restored anywhere
+      # else leaves a restored kernel library unable to load its runtime.
+      # Hit or miss, its bin/ is first on PATH (set above), so both run one
+      # compiler.  The key names the image, as the toolchain debs' does,
+      # because the bindist links the image's system libraries.
+      - name: Restore GHC ${{ env.GHC_VERSION }}
+        if: env.TOOLCHAIN_CACHED != 'true'
+        id: ghc-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.GHC_DIR }}
+          key: ghc${{ env.GHC_VERSION }}-noble-v2
+
+      - name: Install GHC ${{ env.GHC_VERSION }} (only on a cache miss)
+        if: env.TOOLCHAIN_CACHED != 'true' && steps.ghc-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          ghcup install ghc "${GHC_VERSION}" --set
+          installed="$(ghcup whereis --directory ghc "${GHC_VERSION}")"
+          [ "${installed}" = "${GHC_DIR}/bin" ] || {
+            echo "::error::ghcup installed GHC at ${installed}, not under ${GHC_DIR}, which the cache holds"
+            exit 1
+          }
+
+      - name: Save GHC (only on a cache miss)
+        if: env.TOOLCHAIN_CACHED != 'true' && steps.ghc-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.GHC_DIR }}
+          key: ghc${{ env.GHC_VERSION }}-noble-v2
+
+      # The store holds Agda's library and executable, prebuilt.  Restore and
+      # save are split, and each save runs right after what it saves was made,
+      # because the combined action saves only when its job succeeds: a job that
+      # failed later would have the next run compile Agda again.  A save is
+      # skipped when the step before it fails, so no broken store is kept.
+      # The key carries shake.cabal's hash, for the reason the shake step
+      # below gives.
+      - name: Restore cabal store (Agda library + executable + deps)
+        if: env.TOOLCHAIN_CACHED != 'true'
+        id: cabal-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cabal/store
+            ~/.cabal/packages
+            ~/.cabal/bin
+          key: cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-${{ hashFiles('shake.cabal') }}-v3
+          restore-keys: |
+            cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-
+
+      # cabal's package index lives in the restored ~/.cabal/packages, and the
+      # solver picks from what it lists: a store restored under the key or its
+      # prefix keeps the index its packages were resolved against, where a
+      # fresh one could pick newer versions and build Agda again.  So the
+      # index is refreshed only where nothing was restored, which is where
+      # `cabal install Agda` below needs a current one.
+      - name: Update cabal package index (only on a cabal-store cache miss)
+        if: env.TOOLCHAIN_CACHED != 'true' && steps.cabal-cache.outputs.cache-matched-key == ''
+        run: cabal update
+
+      # `--semaphore` shares the processors between the packages cabal builds
+      # and the modules each GHC compiles.  Agda's library is one package, so
+      # without it the library's modules compile one at a time: on 4 processors
+      # it took 9m20s, and 5m41s with it, to the same package identifier.
+      - name: Install Agda ${{ env.AGDA_VERSION }} (binary + store library)
+        if: env.TOOLCHAIN_CACHED != 'true'
+        run: cabal install "Agda-${AGDA_VERSION}" --semaphore --overwrite-policy=always
+
+      # The shake executable's dependencies (shake.cabal) go into the store
+      # beside Agda's, ahead of the save, so the store holds them and
+      # `cabal run shake` compiles none: built there, they took 43 s of the
+      # 44 s FFI step on every job of run 36804855030.  The store key carries
+      # shake.cabal's hash for that reason; where no store matches it, the
+      # newest under the key's prefix is restored, so only the difference
+      # builds before the new key is saved.
+      - name: Build the shake executable's dependencies into the store
+        if: env.TOOLCHAIN_CACHED != 'true'
+        run: cabal build --only-dependencies aletheia-build:exe:shake
+
+      - name: Save cabal store (only on a cache miss)
+        if: env.TOOLCHAIN_CACHED != 'true' && steps.cabal-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cabal/store
+            ~/.cabal/packages
+            ~/.cabal/bin
+          key: cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-${{ hashFiles('shake.cabal') }}-v3
+
+      - name: Pack the toolchain
+        if: env.TOOLCHAIN_CACHED != 'true'
+        run: >-
+          tar --create --zstd --absolute-names --file "${RUNNER_TEMP}/toolchain.tar.zst"
+          "${GHC_DIR}" "${HOME}/.cabal/store" "${HOME}/.cabal/packages" "${HOME}/.cabal/bin"
+
+      # `overwrite`, because a second attempt of a run uploads the name again,
+      # which fails without it.
+      - name: Hand the toolchain over
+        if: env.TOOLCHAIN_CACHED != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: toolchain
+          path: ${{ runner.temp }}/toolchain.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+
+  # ── The kernel library ─────────────────────────────────────────────────────
+  kernel:
+    name: kernel library
+    needs: toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - name: Set up GHC + cabal
+        run: |
+          set -euo pipefail
+          echo "CABAL_DIR=${HOME}/.cabal" >> "${GITHUB_ENV}"
+          export CABAL_DIR="${HOME}/.cabal"
+          sudo chown -R "$(id -un):$(id -gn)" /usr/local/.ghcup 2>/dev/null || true
+          ghcup install cabal 3.16.1.0 --set
+          ghc_dir="$(ghcup whereis basedir)/ghc/${GHC_VERSION}"
+          echo "GHC_DIR=${ghc_dir}" >> "${GITHUB_ENV}"
+          {
+            echo "${HOME}/.cabal/bin"
+            echo "${HOME}/.ghcup/bin"
+            echo "${ghc_dir}/bin"
+          } >> "${GITHUB_PATH}"
+
+      # GHC and the cabal store as every caller's job takes them: from the caches,
+      # and from this run's artifact where one misses.
+      - name: Restore GHC ${{ env.GHC_VERSION }}
+        id: ghc-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.GHC_DIR }}
+          key: ghc${{ env.GHC_VERSION }}-noble-v2
+
+      - name: Restore cabal store (Agda library + executable + deps)
+        id: cabal-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cabal/store
+            ~/.cabal/packages
+            ~/.cabal/bin
+          key: cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-${{ hashFiles('shake.cabal') }}-v3
+
+      - name: Download the toolchain this run made (only on a cache miss)
+        if: steps.ghc-cache.outputs.cache-hit != 'true' || steps.cabal-cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: toolchain
+          path: ${{ runner.temp }}/toolchain
+
+      - name: Unpack the toolchain this run made (only on a cache miss)
+        if: steps.ghc-cache.outputs.cache-hit != 'true' || steps.cabal-cache.outputs.cache-hit != 'true'
+        run: tar --extract --zstd --absolute-names --file "${RUNNER_TEMP}/toolchain/toolchain.tar.zst"
+
+      - name: Cache agda-stdlib ${{ env.STDLIB_VERSION }}
+        uses: actions/cache@v6
+        with:
+          path: ~/.agda/agda-stdlib
+          key: agda-stdlib-${{ env.STDLIB_VERSION }}
+
+      - name: Install + register agda-stdlib ${{ env.STDLIB_VERSION }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.agda
+          if [ ! -d ~/.agda/agda-stdlib/.git ]; then
+            git clone --depth 1 --branch "${STDLIB_VERSION}" \
+              https://github.com/agda/agda-stdlib.git ~/.agda/agda-stdlib
+          fi
+          echo "${HOME}/.agda/agda-stdlib/standard-library.agda-lib" > ~/.agda/libraries
+          echo "standard-library" > ~/.agda/defaults
+
+      # The one package list every job installs, from the one key
+      # (pr-full-ci.yml says why): the shim's C is this clang's
+      # (haskell-shim/cabal.project).
+      - name: Cache clang-23 .debs (Clang is a large download)
+        uses: actions/cache@v6
+        with:
+          path: ~/llvm-cache
+          key: clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315
+
+      - name: Install C++ toolchain (clang-23 from apt.llvm.org)
+        run: cpp/toolchain/install.sh ~/llvm-cache clang-23 clang-tidy-23 libclang1-23 libclang-23-dev llvm-23-dev libstdc++-15-dev ccache fish rpm
+
+      # The build tree's C objects are the installed clang's: its version names
+      # them in the build-tree key, so another clang build starts a clean tree.
+      - name: Name the installed clang build
+        id: clang-build
+        run: echo "build=$(clang-23 --version | sha256sum | cut -c1-16)" >> "${GITHUB_OUTPUT}"
+
+      # ── Incremental build-tree cache (Agda interfaces + MAlonzo .hs + the
+      # cabal foreign-lib build) ─────────────────────────────────────────────
+      # A fresh checkout holds no build, and a build from empty type-checks and
+      # compiles every module; over the newest tree saved it does only what the
+      # commit changed.
+      #
+      # _build/ holds the interface files Agda writes, under the project root
+      # and never beside the MAlonzo output: the proof-only modules reach no
+      # other artifact, so a tree handed over without it gives the proof gate a
+      # cold closure (measured 2026-09-22 on a docs-only pull request whose run
+      # restored the tree: 831 s for the proof gate against 26 s warm).  Agda
+      # judges an interface by the source's hash and the imported interfaces'
+      # hashes, so the mtime reset a restore applies leaves it current.
+      #
+      # haskell-shim/dist-newstyle is the foreign library's own build, which
+      # build/libaletheia-ffi.so is copied out of (shake/Rules/Library.hs `cp`),
+      # so a tree without it has cabal compile every module of the kernel again.
+      #
+      # Safe because the build keys on CONTENT, not mtime.  actions/cache resets
+      # every file's mtime on restore, but Shake (ChangeModtimeAndDigest) and GHC
+      # (mi_src_hash) use mtime only as a pre-filter and fall back to a content
+      # digest.  The build's own staleness gate (tools/check_build_incremental.py)
+      # is the backstop: a restored tree the build cannot bring up to date fails
+      # the sweep rather than ships a stale .so.
+      #
+      # Scope: a re-push to the SAME branch restores its own prior cache.  A new
+      # pull request reads only main's, which main's own sweep saves.  The key
+      # pins the toolchain versions (a bump forces a cold rebuild); restore-keys
+      # falls back to the latest same-toolchain tree.  Restore-only: the one
+      # saver is the part of pr-full-ci.yml's sweep that type-checks every
+      # module, so the interfaces a saved tree holds are complete, and a key
+      # once written cannot be written again.
+      - name: Restore incremental build tree (build/ + _build/ + dist-newstyle/)
+        id: build-tree-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build
+            _build
+            dist-newstyle
+            haskell-shim/dist-newstyle
+          key: build-tree-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-stdlib${{ env.STDLIB_VERSION }}-clang${{ steps.clang-build.outputs.build }}-${{ github.sha }}
+          restore-keys: |
+            build-tree-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-stdlib${{ env.STDLIB_VERSION }}-clang${{ steps.clang-build.outputs.build }}-
+
+      - name: Build the FFI library
+        run: cabal run shake -- build
+
+      - name: Pack the kernel's tree
+        run: >-
+          tar --create --zstd --file "${RUNNER_TEMP}/kernel-tree.tar.zst"
+          build _build dist-newstyle haskell-shim/dist-newstyle
+
+      - name: Hand the kernel's tree over
+        uses: actions/upload-artifact@v7
+        with:
+          name: kernel-tree
+          path: ${{ runner.temp }}/kernel-tree.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7

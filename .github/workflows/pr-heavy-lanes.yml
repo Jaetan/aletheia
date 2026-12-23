@@ -30,21 +30,19 @@
 # A lane installs what its own sweep needs and nothing else: tools/mutation_run.py
 # scopes a pull request to the bindings its diff vs `main` could move, and
 # tools/mutation_scope.py asks that same function which side of the decision this
-# lane is on, ahead of the toolchain steps rather than after them.  A lane out of
-# scope still runs the runner, still reports and still uploads, so no required
-# context is ever reported by a job that did not run.
+# lane is on, ahead of the toolchain steps rather than after them.  A sweeping
+# lane out of scope still runs the runner, still reports and still uploads, so no
+# required context is ever reported by a job that did not run.
 #
-# Toolchain steps follow pr-full-ci.yml's and keep its cache keys, so these jobs
-# hit the Agda store that workflow already populated; each one additionally
-# carries this lane's scope condition, which that workflow's do not.  The workflow
-# ALSO runs on push:main: the heavy caches (Mull-from-source, the mutation
-# tree) are otherwise only written on feature branches, which do NOT
-# cross-pollinate, so a fresh PR branch would miss them, and the C++ legs pay
-# for Mull and their mutation tree from cold.  A push:main run writes those
-# caches under the default branch, where every PR branch can read them,
-# turning the cold Mull build (318s) into a hit.  The build tree the lanes
-# restore is pr-full-ci.yml's to save, that sweep being the run that
-# type-checks every module; these lanes only read it.
+# GHC, Agda and the kernel library come from the preparation every workflow
+# calls (prepare.yml), and Mull from a job of its own; each toolchain step of a
+# lane carries that lane's scope condition.  The workflow ALSO runs on
+# push:main: the heavy caches (Mull-from-source, the mutation tree) are
+# otherwise only written on feature branches, which do NOT cross-pollinate, so
+# a fresh PR branch would miss them, and the C++ lanes pay for Mull and their
+# mutation tree from cold.  A push:main run writes those caches under the
+# default branch, where every PR branch can read them, turning the cold Mull
+# build (318s) into a hit.
 
 name: Heavy lanes (PR)
 
@@ -72,6 +70,107 @@ defaults:
     shell: python3.14 -m tools.watch_step {0}
 
 jobs:
+  # GHC and Agda, then the kernel library, made once for the jobs below.
+  prepare:
+    uses: ./.github/workflows/prepare.yml
+    concurrency:
+      group: heavy-mutation-prepare-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ github.event_name != 'push' }}
+
+  # ── Mull ───────────────────────────────────────────────────────────────────
+  # The C++ lanes' tool, made once and handed to each of them, since a leg
+  # building Mull beside its sweep could pass its limit.  It waits on the same
+  # scope a C++ lane does, so a change no C++ lane sweeps for builds nothing and
+  # hands nothing over, and no lane then asks for it.
+  mull:
+    name: Mull-23
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    concurrency:
+      group: heavy-mutation-mull-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ github.event_name != 'push' }}
+    steps:
+      - name: Checkout (full history)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          # pip's wheel cache, keyed on the manifest (pr-full-ci.yml says why).
+          cache: pip
+          cache-dependency-path: python/pyproject.toml
+
+      - name: Ensure a local `main` ref for `git diff main...HEAD`
+        run: git fetch --no-tags origin +refs/heads/main:refs/heads/main || true
+
+      - name: Create the dev venv
+        run: |
+          set -euo pipefail
+          python3.14 -m venv python/.venv
+          python/.venv/bin/pip install --upgrade pip
+          python/.venv/bin/pip install -e 'python/.[dev,mutation]'
+
+      - name: Does a C++ lane sweep on this diff?
+        run: python/.venv/bin/python3 -m tools.mutation_scope --binding cpp
+
+      # No prebuilt Mull deb exists past LLVM 15, and the supported toolchain is
+      # clang-23: UB can differ by compiler version, so the mutation lane MUST
+      # test clang-23 codegen.  tools/build_mull.sh builds Mull from source
+      # against the system LLVM-23 (Bazel; /usr/lib/llvm-23), carrying the
+      # patch Mull 0.34.1 needs to see LLVM 23.  Cached so it is a one-time
+      # cost per build: the key hashes tools/build_mull.sh, which pins the
+      # Mull tag and LLVM's major version, and every patch under tools/mull/
+      # the script applies, and carries the toolchain deb key, which a new
+      # LLVM upstream of the same major moves, so any change to what is built
+      # misses the cache rather than replaying the previous binaries.
+      - name: Restore Mull-23 (built from source vs LLVM-23)
+        if: env.LANE_SWEEPS != '0'
+        id: mull23
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/mull-bin
+          key: mull23-noble-clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315-${{ hashFiles('tools/build_mull.sh', 'tools/mull/*.patch') }}
+
+      # The one package list every job installs, from the one key
+      # (pr-full-ci.yml says why).
+      - name: Cache clang-23 + LLVM-23-dev .debs (large download)
+        if: env.LANE_SWEEPS != '0' && steps.mull23.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/llvm-cache
+          key: clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315
+
+      - name: Install C++ toolchain + LLVM-23 dev (apt.llvm.org)
+        if: env.LANE_SWEEPS != '0' && steps.mull23.outputs.cache-hit != 'true'
+        run: cpp/toolchain/install.sh ~/llvm-cache clang-23 clang-tidy-23 libclang1-23 libclang-23-dev llvm-23-dev libstdc++-15-dev ccache fish rpm
+
+      - name: Build Mull-23 from source (cache miss)
+        if: env.LANE_SWEEPS != '0' && steps.mull23.outputs.cache-hit != 'true'
+        run: tools/build_mull.sh "${HOME}/mull-bin"
+
+      - name: Save Mull-23 (only on a cache miss)
+        if: env.LANE_SWEEPS != '0' && steps.mull23.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/mull-bin
+          key: mull23-noble-clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315-${{ hashFiles('tools/build_mull.sh', 'tools/mull/*.patch') }}
+
+      # `overwrite`, because a second attempt of a run uploads the name again,
+      # which fails without it.  The lane's install step restores the
+      # permissions an upload drops.
+      - name: Hand Mull-23 over
+        if: env.LANE_SWEEPS != '0'
+        uses: actions/upload-artifact@v7
+        with:
+          name: mull-23
+          path: ~/mull-bin
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   # ── mutation testing (REQUIRED; once per PR) ───────────────────────────────
   # The drift gate (tools/mutation_run.py) fails on a collection crash OR
   # observed survivors > the docs/MUTATION_BENCH.yaml baseline.  It runs once
@@ -80,7 +179,9 @@ jobs:
   # already spent.  The C++ binding is one leg per slice of the
   # surface's mutants, and the `mutation merge` job below unions the slices
   # into the one C++ verdict; a leg judges no survivor, since it has not read
-  # the rest of the surface, where the mutant it let live may die.
+  # the rest of the surface, where the mutant it let live may die.  One more C++
+  # lane, `cpp-census`, sweeps nothing: it builds the whole tree and records the
+  # census the merge holds the slices' union to, beside no leg's own work.
   # A Go shard is a part of the package's files, a Python shard a deal of its
   # mutants, and a Rust job a part of the crate's listing; the same job unions
   # each binding's into its one verdict.
@@ -88,8 +189,15 @@ jobs:
   # ruleset requires; it is the one that reports these lanes.
   mutation-lane:
     name: mutation ${{ matrix.lane }}
+    needs: [prepare, mull]
+    # On the preparation alone: a Mull that did not build stops the C++ lanes,
+    # which fail at its download, and no other binding's verdict.
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.timeout }}
+    # Every lane has the one limit, and a binding whose sweep nears it is cut in
+    # more parts: `elapsed_s` in a lane's summary.json is what its sweep took (a
+    # leg's, and `cpp-legs.json` beside the merge's).
+    timeout-minutes: 25
     strategy:
       # One lane's regression must not cancel the others: a cancelled sweep
       # reports nothing, and the reason to split them was to learn what each
@@ -102,37 +210,18 @@ jobs:
           # the string it yields, and the failure it casts wrong is a lane that
           # skips every binding, runs nothing and reports success.  `lane` is the
           # job's name and its artifact's; `stage` is what the C++ runner is
-          # told (tools/mutation_cpp_legs.py `cpp_stage`), `python_shard` what
+          # told (tools/mutation_cpp_legs.py `cpp_stage`), or `census` for the
+          # lane that sweeps nothing, `python_shard` what
           # the Python runner is (tools/mutation_python.py `python_stage`),
           # `go_shard` what the Go runner is (tools/mutation_go.py `go_stage`),
           # `rust_job` what the Rust runner is (tools/mutation_rust.py
           # `rust_stage`), each empty for the other lanes.
-          #
-          # Every budget is read off measurements, rounded up to five minutes:
-          # the lane's slowest recorded sweep (its `Mutation testing` step)
-          # plus the slowest setup one of its legs paid with every cache cold,
-          # the leg's wall less its sweep, on run 44088790366 (the move to GHC
-          # 9.12.2 and Agda 2.9.0).  Python: 16m36s on run 44052235766 plus
-          # 31m41s, 48m17s.  Rust: 33m36s on run 44206342072 plus 25m05s and
-          # the install a missing cargo-mutants cache adds, 1m11s on run
-          # 42744190696 (the move to LLVM 23.1.6), 59m52s.  C++: 18m56s on run
-          # 44052235766 plus 27m18s, the Mull build a missing Mull cache adds,
-          # 5m51s on run 42744190696, and the whole-tree census the first leg
-          # takes when what slices the mutants moves, 6m35s on run
-          # 44052235766, 58m40s; the legs share one budget because which slice
-          # is slowest moves with the surface.  Go: 18m38s on run 51045821412
-          # plus 30m53s, 49m31s.
-          # Each budget is the slowest recorded, so a faster run leaves it
-          # where it is; it is re-taken when the mutation surface changes or
-          # a run exceeds it, from `elapsed_s` in the lane's summary.json (a
-          # leg's, and `cpp-legs.json` beside the merge's).
           - lane: python-1
             binding: python
             stage: ''
             python_shard: '1'
             go_shard: ''
             rust_job: ''
-            timeout: 50
             skip_python: ''
             skip_go: '1'
             skip_cpp: '1'
@@ -143,7 +232,6 @@ jobs:
             python_shard: '2'
             go_shard: ''
             rust_job: ''
-            timeout: 50
             skip_python: ''
             skip_go: '1'
             skip_cpp: '1'
@@ -154,7 +242,6 @@ jobs:
             python_shard: ''
             go_shard: '1'
             rust_job: ''
-            timeout: 50
             skip_python: '1'
             skip_go: ''
             skip_cpp: '1'
@@ -165,7 +252,6 @@ jobs:
             python_shard: ''
             go_shard: '2'
             rust_job: ''
-            timeout: 50
             skip_python: '1'
             skip_go: ''
             skip_cpp: '1'
@@ -176,7 +262,6 @@ jobs:
             python_shard: ''
             go_shard: ''
             rust_job: '1'
-            timeout: 60
             skip_python: '1'
             skip_go: '1'
             skip_cpp: '1'
@@ -187,7 +272,6 @@ jobs:
             python_shard: ''
             go_shard: ''
             rust_job: '2'
-            timeout: 60
             skip_python: '1'
             skip_go: '1'
             skip_cpp: '1'
@@ -198,7 +282,6 @@ jobs:
             python_shard: ''
             go_shard: ''
             rust_job: '3'
-            timeout: 60
             skip_python: '1'
             skip_go: '1'
             skip_cpp: '1'
@@ -209,7 +292,6 @@ jobs:
             python_shard: ''
             go_shard: ''
             rust_job: '4'
-            timeout: 60
             skip_python: '1'
             skip_go: '1'
             skip_cpp: '1'
@@ -220,7 +302,6 @@ jobs:
             python_shard: ''
             go_shard: ''
             rust_job: ''
-            timeout: 60
             skip_python: '1'
             skip_go: '1'
             skip_cpp: ''
@@ -231,7 +312,16 @@ jobs:
             python_shard: ''
             go_shard: ''
             rust_job: ''
-            timeout: 60
+            skip_python: '1'
+            skip_go: '1'
+            skip_cpp: ''
+            skip_rust: '1'
+          - lane: cpp-census
+            binding: cpp
+            stage: census
+            python_shard: ''
+            go_shard: ''
+            rust_job: ''
             skip_python: '1'
             skip_go: '1'
             skip_cpp: ''
@@ -283,8 +373,12 @@ jobs:
       # that did not arrive installs.  The sweep step itself is never gated:
       # the lane runs the runner, reports and uploads whatever the scope, which
       # is what keeps the required context reported by a job that ran.
+      # The census lane asks for its gate's pins as well, since where none moved
+      # it has nothing to record.
       - name: Does this lane's binding sweep on this diff?
-        run: python/.venv/bin/python3 -m tools.mutation_scope --binding "${{ matrix.binding }}"
+        run: >-
+          python/.venv/bin/python3 -m tools.mutation_scope --binding "${{ matrix.binding }}"
+          ${{ matrix.stage == 'census' && '--pin-gate cpp-slices-census' || '' }}
 
       - name: Set up GHC + cabal
         if: env.LANE_SWEEPS != '0'
@@ -302,29 +396,12 @@ jobs:
             echo "${ghc_dir}/bin"
           } >> "${GITHUB_PATH}"
 
-      # GHC cached in the directory ghcup installs it to (pr-full-ci.yml says why).
+      # GHC and the cabal store, from the caches the preparation fills or, where
+      # one misses, from what this run's made (prepare.yml says why).
       - name: Restore GHC ${{ env.GHC_VERSION }}
         if: env.LANE_SWEEPS != '0'
         id: ghc-cache
         uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.GHC_DIR }}
-          key: ghc${{ env.GHC_VERSION }}-noble-v2
-
-      - name: Install GHC ${{ env.GHC_VERSION }} (only on a cache miss)
-        if: env.LANE_SWEEPS != '0' && steps.ghc-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          ghcup install ghc "${GHC_VERSION}" --set
-          installed="$(ghcup whereis --directory ghc "${GHC_VERSION}")"
-          [ "${installed}" = "${GHC_DIR}/bin" ] || {
-            echo "::error::ghcup installed GHC at ${installed}, not under ${GHC_DIR}, which the cache holds"
-            exit 1
-          }
-
-      - name: Save GHC (only on a cache miss)
-        if: env.LANE_SWEEPS != '0' && steps.ghc-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
         with:
           path: ${{ env.GHC_DIR }}
           key: ghc${{ env.GHC_VERSION }}-noble-v2
@@ -339,37 +416,17 @@ jobs:
             ~/.cabal/packages
             ~/.cabal/bin
           key: cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-${{ hashFiles('shake.cabal') }}-v3
-          restore-keys: |
-            cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-
 
-      # cabal's package index lives in the restored ~/.cabal/packages, so a fresh
-      # `cabal update` is redundant on a cache hit, and running it unconditionally
-      # before the restore made this lane hostage to the hackage-security bootstrap
-      # (the fresh TUF root.json fetch), which fails during a Hackage root-metadata
-      # outage even though the primary is up. Run it only on a miss (mirrors
-      # pr-full-ci.yml), where `cabal install Agda` below needs a current index.
-      - name: Update cabal package index (only on a cabal-store cache miss)
-        if: env.LANE_SWEEPS != '0' && steps.cabal-cache.outputs.cache-matched-key == ''
-        run: cabal update
-
-      - name: Install Agda ${{ env.AGDA_VERSION }} (binary + store library)
-        if: env.LANE_SWEEPS != '0'
-        run: cabal install "Agda-${AGDA_VERSION}" --overwrite-policy=always
-
-      # The shake executable's dependencies join the store (pr-full-ci.yml says why).
-      - name: Build the shake executable's dependencies into the store
-        if: env.LANE_SWEEPS != '0'
-        run: cabal build --only-dependencies aletheia-build:exe:shake
-
-      - name: Save cabal store (only on a cache miss)
-        if: env.LANE_SWEEPS != '0' && steps.cabal-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+      - name: Download the toolchain this run made (only on a cache miss)
+        if: env.LANE_SWEEPS != '0' && (steps.ghc-cache.outputs.cache-hit != 'true' || steps.cabal-cache.outputs.cache-hit != 'true')
+        uses: actions/download-artifact@v8
         with:
-          path: |
-            ~/.cabal/store
-            ~/.cabal/packages
-            ~/.cabal/bin
-          key: cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-${{ hashFiles('shake.cabal') }}-v3
+          name: toolchain
+          path: ${{ runner.temp }}/toolchain
+
+      - name: Unpack the toolchain this run made (only on a cache miss)
+        if: env.LANE_SWEEPS != '0' && (steps.ghc-cache.outputs.cache-hit != 'true' || steps.cabal-cache.outputs.cache-hit != 'true')
+        run: tar --extract --zstd --absolute-names --file "${RUNNER_TEMP}/toolchain/toolchain.tar.zst"
 
       - name: Cache agda-stdlib ${{ env.STDLIB_VERSION }}
         if: env.LANE_SWEEPS != '0'
@@ -435,7 +492,7 @@ jobs:
       # they read: clang-23
       # (the supported toolchain), which every C compile of the shim runs
       # (haskell-shim/cabal.project names it) and mutation_cpp.py invokes
-      # explicitly, the LLVM-23 dev libraries the C++ legs build Mull from
+      # explicitly, the LLVM-23 dev libraries the mull job builds Mull from
       # source against, and ccache; libstdc++-15-dev brings the gcc-15 and
       # gcc-16 builds cpp/toolchain/check_upstream.sh holds the install to.
       - name: Cache clang-23 + LLVM-23-dev .debs (large download)
@@ -448,36 +505,14 @@ jobs:
         if: env.LANE_SWEEPS != '0'
         run: cpp/toolchain/install.sh ~/llvm-cache clang-23 clang-tidy-23 libclang1-23 libclang-23-dev llvm-23-dev libstdc++-15-dev ccache fish rpm
 
-      # The build tree's C objects are the installed clang's: its version names
-      # them in the build-tree key, so another clang build starts a clean tree.
-      - name: Name the installed clang build
-        id: clang-build
-        if: env.LANE_SWEEPS != '0'
-        run: echo "build=$(clang-23 --version | sha256sum | cut -c1-16)" >> "${GITHUB_OUTPUT}"
-
-      # No prebuilt Mull deb exists past LLVM 15, and the supported toolchain is
-      # clang-23: UB can differ by compiler version, so the mutation lane MUST
-      # test clang-23 codegen.  tools/build_mull.sh builds Mull from source
-      # against the system LLVM-23 (Bazel; /usr/lib/llvm-23), carrying the
-      # patch Mull 0.34.1 needs to see LLVM 23.  Cached so it is a one-time
-      # cost per build: the key hashes tools/build_mull.sh, which pins the
-      # Mull tag and LLVM's major version, and every patch under tools/mull/
-      # the script applies, and carries the toolchain deb key, which a new
-      # LLVM upstream of the same major moves, so any change to what is built
-      # misses the cache rather than replaying the previous binaries.  Each C++
-      # leg restores this key and the clang one; on a miss each builds Mull
-      # and each tries to save, and the second save of a key is logged as a
-      # warning by the action, not a failure.
-      - name: Cache Mull-23 (built from source vs LLVM-23)
+      # The mull job's build, downloaded rather than restored from the cache: a
+      # run that made it cannot count on the cache's save having ended.
+      - name: Download the Mull-23 this run's mull job made
         if: env.LANE_SWEEPS != '0' && matrix.binding == 'cpp'
-        id: mull23
-        uses: actions/cache@v6
+        uses: actions/download-artifact@v8
         with:
+          name: mull-23
           path: ~/mull-bin
-          key: mull23-noble-clang-23_clang-tidy-23_libclang1-23_libclang-23-dev_llvm-23-dev_libstdc++-15-dev_ccache_fish_rpm_noble_llvm-toolchain-23=23.1.8_gcc-15=15.2.0_gcc-16=16-20260315-${{ hashFiles('tools/build_mull.sh', 'tools/mull/*.patch') }}
-      - name: Build Mull-23 from source (cache miss)
-        if: env.LANE_SWEEPS != '0' && matrix.binding == 'cpp' && steps.mull23.outputs.cache-hit != 'true'
-        run: tools/build_mull.sh "${HOME}/mull-bin"
       - name: Install Mull-23 to PATH
         if: env.LANE_SWEEPS != '0' && matrix.binding == 'cpp'
         run: |
@@ -569,39 +604,20 @@ jobs:
           ccache --zero-stats
           echo "MUTATION_CACHE_START=$(date +%s)" >> "${GITHUB_ENV}"
 
-      # Restore the build tree (Agda .agdai + MAlonzo .hs + the copied .so, plus
-      # the shake-exe root dist-newstyle) so `cabal run shake -- build` below is a
-      # Shake NO-OP when the PR touches no Agda source, the common case (a
-      # Python/Go/C++/docs PR doesn't change the .so), turning the cold ~338s
-      # build into seconds.  Includes haskell-shim/dist-newstyle (the foreign
-      # lib's ~194 MB .o/.hi tree): it is the cabal foreign-lib build state that
-      # build/libaletheia-ffi.so is copied out of (shake/Rules/Library.hs `cp`), so
-      # leaving it uncached forced cabal to recompile all 276 MAlonzo objects
-      # (~47s) on EVERY run, not just Agda-changing ones.  Caching it lets cabal
-      # skip the recompile (~0s work when nothing changed).  Verified locally:
-      # churn every mtime (the actions/cache
-      # restore) and `build` still no-ops with an unchanged .so md5.  Shares
-      # pr-full-ci.yml's key (SAME tree, seeded on push:main, so a fresh PR
-      # branch reads it via the restore-keys prefix); safe to share: Shake keys
-      # on content and `build` errors on a stale tree, so it never ships stale.
-      # Restore-only: pr-full-ci is the one saver, being the sweep that
-      # type-checks every module, so the interfaces it saves are complete.
-      # The C++ mutation compile has a cache of its own, per lane, set up
-      # above with the toolchain rather than here: its objects depend on the
-      # plugin and the Mull configuration, which this key does not carry.
-      - name: Restore incremental build tree (build/ + _build/ + dist-newstyle/)
+      # The kernel's tree this run's preparation built (prepare.yml says what it
+      # holds), so the build below only checks it.  The C++ mutation compile has
+      # a cache of its own, per lane, set up above with the toolchain: its
+      # objects depend on the plugin and the Mull configuration.
+      - name: Download the kernel's tree this run built
         if: env.LANE_SWEEPS != '0'
-        id: build-tree-cache
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v8
         with:
-          path: |
-            build
-            _build
-            dist-newstyle
-            haskell-shim/dist-newstyle
-          key: build-tree-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-stdlib${{ env.STDLIB_VERSION }}-clang${{ steps.clang-build.outputs.build }}-${{ github.sha }}
-          restore-keys: |
-            build-tree-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-stdlib${{ env.STDLIB_VERSION }}-clang${{ steps.clang-build.outputs.build }}-
+          name: kernel-tree
+          path: ${{ runner.temp }}/kernel-tree
+
+      - name: Unpack the kernel's tree (build/ + _build/ + dist-newstyle/)
+        if: env.LANE_SWEEPS != '0'
+        run: tar --extract --zstd --file "${RUNNER_TEMP}/kernel-tree/kernel-tree.tar.zst"
 
       # The lane's setup ends here.  Each check after it waits on the steps
       # making what it reads rather than on every step before it, so one check's
@@ -637,13 +653,13 @@ jobs:
       # surface once.  The gate reads the branch's diff against `main` and runs
       # only where it moved the pin, the runner, the gate or the scoping,
       # logging which; one job asks, since the listing is one.  Its cost is a
-      # listing, no sweep, in the budget above.
+      # listing, no sweep.
       - name: cargo-mutants shard facts (when its pin moved)
         if: ${{ !cancelled() && env.LANE_SWEEPS != '0' && matrix.binding == 'rust' && matrix.rust_job == '1' && (steps.cargo-mutants.outputs.cache-hit == 'true' || steps.cargo-mutants-install.outcome == 'success') }}
         run: python/.venv/bin/python3 -m tools.check_cargo_mutants_shards
 
       - name: Mutation testing (${{ matrix.lane }})
-        if: ${{ !cancelled() && (env.LANE_SWEEPS == '0' || steps.ready.outcome == 'success') }}
+        if: ${{ !cancelled() && matrix.stage != 'census' && (env.LANE_SWEEPS == '0' || steps.ready.outcome == 'success') }}
         id: sweep
         env:
           ALETHEIA_MUTATION_CHECK: '1'
@@ -677,26 +693,30 @@ jobs:
       # The gate reads the branch's diff against `main` and runs only where it
       # moved the Mull pin, a patch, the configuration, that flag, the
       # toolchain, the gate or the scoping, logging which.  Its cost is the
-      # gate's own compiles, in every leg's budget.  It reads the compile
+      # gate's own compiles, in every leg.  It reads the compile
       # commands of a tree the sweep configures, so it waits on the sweep having
       # run, and a leg whose sweep failed still reports the plugin's facts.
       - name: Mull plugin facts (when its pin moved)
         if: ${{ !cancelled() && env.LANE_SWEEPS != '0' && matrix.binding == 'cpp' && (steps.sweep.outcome == 'success' || steps.sweep.outcome == 'failure') }}
         run: python/.venv/bin/python3 -m tools.check_mull_plugin_facts
 
-      # The whole tree's census, taken on the first leg once its slice is
-      # swept: the `mutation merge` job below holds the slices' union to
-      # it.  The step also holds the leg's own sweep report to a dry run of the
-      # slice's tree, since a local run compares the slices' dry runs where the
-      # merge compares their sweeps.  The gate reads the branch's diff against
-      # `main` and runs only where it moved what decides which mutants a slice
-      # carries and how they are named, the Mull pin, a patch, the
-      # configuration, the slicing or the gate, logging which.  Its cost is the
-      # unsliced tree's build and the slice's dry run, on this leg alone,
-      # inside its budget; the census leaves with the leg's reports in the
-      # upload below.
-      - name: Whole-tree census for the slices check (when its pin moved)
+      # A slice's sweep lists the mutants a dry run of its tree lists.  A local
+      # run compares the slices' dry runs where the merge compares their sweeps,
+      # so the first leg holds its own sweep to one.  The gate reads the branch's
+      # diff against `main` and runs only where it moved what decides which
+      # mutants a slice carries and how they are named, the Mull pin, a patch,
+      # the configuration, the slicing or the gate, logging which.  Its cost is
+      # the slice's dry run, over the tree the sweep built.
+      - name: The first leg's sweep against a dry run (when its pin moved)
         if: ${{ !cancelled() && env.LANE_SWEEPS != '0' && matrix.binding == 'cpp' && matrix.stage == '1' && (steps.sweep.outcome == 'success' || steps.sweep.outcome == 'failure') }}
+        run: python/.venv/bin/python3 -m tools.check_cpp_slices_census --sweeps
+
+      # The whole tree's census: the `mutation merge` job below holds the
+      # slices' union to it.  It is a lane of its own because its cost is the
+      # unsliced tree's build, and it leaves with the lane's reports in the
+      # upload below.  It runs only where a pin of the gate above moved.
+      - name: Whole-tree census for the slices check (when its pin moved)
+        if: ${{ !cancelled() && env.LANE_SWEEPS != '0' && matrix.binding == 'cpp' && matrix.stage == 'census' && steps.ready.outcome == 'success' }}
         run: python/.venv/bin/python3 -m tools.check_cpp_slices_census --census
 
       # Every lane's reports leave the runner whatever ended the lane: a C++
@@ -832,7 +852,7 @@ jobs:
         run: python/.venv/bin/python3 -m tools.mutation_run
 
       # The slices lose no mutant and rename none: their union is the
-      # census the first leg took of the whole tree, which arrived among the
+      # census the census lane took of the whole tree, which arrived among the
       # legs' reports.  The gate reads the branch's diff against `main` and
       # runs only where it moved what decides a slice's mutants, logging which;
       # it reads reports alone, so this job needs no compiler for it.

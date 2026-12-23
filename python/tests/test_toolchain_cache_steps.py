@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: BSD-2-Clause
 """GHC, the cabal store, pip and Mull are set up one way, keyed on what decides them.
 
-A job that installs Agda sets up GHC and the cabal store, a job that installs
-into the dev venv sets up Python, and a C++ mutation leg builds Mull; each
-restores what an earlier run built.  A compiler restored anywhere but where
+The job that installs Agda sets up GHC and the cabal store, a job that installs
+into the dev venv sets up Python, and one job builds Mull; each restores what an
+earlier run built.  A compiler restored anywhere but where
 ghcup installs it leaves a restored kernel library unable to load its runtime,
 a store saved without shake's dependencies is compiled into again by the next
 job, a venv installed without pip's cache fetches every wheel, and a Mull key
@@ -136,11 +136,18 @@ def _jobs_running(text: ShellText) -> list[JobSteps]:
 
 
 def _caches(kind: CacheAction, key_start: CacheKey) -> Callable[[Step], bool]:
-    """Whether a step is an ``actions/cache/<kind>`` step whose key starts with ``key_start``."""
+    """Whether a step is an ``actions/cache/<kind>`` step whose key starts with ``key_start``.
+
+    A restore that only looks the entry up brings nothing, so it is none.
+    """
 
     def found(step: Step) -> bool:
-        key = step.get("with", {}).get("key", "")
-        return f"actions/cache/{kind}@" in step.get("uses", "") and key.startswith(key_start)
+        given = step.get("with", {})
+        return (
+            f"actions/cache/{kind}@" in step.get("uses", "")
+            and given.get("key", "").startswith(key_start)
+            and "lookup-only" not in given
+        )
 
     return found
 

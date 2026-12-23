@@ -48,7 +48,8 @@ _CHECKS: dict[JobName, dict[StepName, WaitsOn]] = {
         ),
         StepName("Mutation testing"): (StepId("ready"),),
         StepName("Mull plugin facts"): (StepId("sweep"),),
-        StepName("Whole-tree census"): (StepId("sweep"),),
+        StepName("The first leg's sweep against a dry run"): (StepId("sweep"),),
+        StepName("Whole-tree census"): (StepId("ready"),),
     },
     JobName("pr-heavy-lanes.yml:mutation-merge"): {
         StepName("Merge the C++ legs"): (StepId("ready"),),

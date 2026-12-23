@@ -4,7 +4,7 @@
 
 ``tools/mutation_run.py`` scopes a pull request to the bindings whose mutation
 result its diff vs ``main`` could move, and skips the rest unswept.  A CI lane
-reaches that decision only after installing GHC, cabal, Agda, the standard
+reaches that decision only after setting up GHC, cabal, Agda, the standard
 library, a Python venv, Go, gremlins, clang, the LLVM development libraries,
 Mull and the FFI library, so it pays for a sweep it then does not run.
 
@@ -12,6 +12,10 @@ This module is the same decision, asked ahead of those installs.  It answers for
 one binding, and it takes the answer from ``bindings_in_scope`` rather than
 reading the diff again: two readings of one diff are two decisions, and the one
 that disagrees would hold back an install the sweep beside it then needs.
+
+A lane that sweeps nothing and runs one gate on a pinned tool's fact names that
+gate too (``--pin-gate``), and has work only where the gate also runs, which
+``tools/pin_scope.py`` answers as it answers the gate itself.
 
 Run as ``python -m tools.mutation_scope --binding cpp``.  The answer is written
 as ``LANE_SWEEPS=1`` or ``LANE_SWEEPS=0`` to the file ``GITHUB_ENV`` names, and
@@ -26,11 +30,12 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from tools._common import write_workflow_line
 from tools._progress import reporting
 from tools.mutation_run import REPO_ROOT, RUNNERS, bindings_in_scope
+from tools.pin_scope import PinGate, gate_runs
 
 from aletheia.common_types import Prose
 
@@ -68,8 +73,15 @@ def main(argv: list[str] | None = None) -> int:
         choices=_bindings(),
         help="the binding this lane sweeps, whatever tree or slice of it the lane carries",
     )
+    _ = parser.add_argument(
+        "--pin-gate",
+        type=PinGate,
+        choices=list(PinGate),
+        help="the one gate this lane runs, which decides with the binding whether it has work",
+    )
     args = parser.parse_args(argv)
     binding = str(args.binding)
+    gate = cast("PinGate | None", args.pin_gate)
 
     sweeps = lane_sweeps(binding, REPO_ROOT)
     _ = sys.stderr.write(
@@ -77,7 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         if sweeps
         else f"[mutation] scope: no change under {binding}, so this lane installs nothing\n"
     )
-    write_workflow_line(f"{SWEEPS_VAR}={'1' if sweeps else '0'}")
+    has_work = sweeps and (gate is None or gate_runs(gate, REPO_ROOT))
+    write_workflow_line(f"{SWEEPS_VAR}={'1' if has_work else '0'}")
     return 0
 
 

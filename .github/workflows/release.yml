@@ -68,14 +68,17 @@ defaults:
     shell: python3.14 -m tools.watch_step {0}
 
 jobs:
+  # The release takes GHC and Agda from the preparation and not the kernel's
+  # tree: it builds that library itself, from empty, so what it ships comes from
+  # no tree an earlier run left.
+  prepare:
+    uses: ./.github/workflows/prepare.yml
+
   release:
     name: build + keyless-sign + publish
+    needs: prepare
     runs-on: ubuntu-24.04
-    # The runtime-image build (in-Dockerfile verify stages: Go + Rust + C++
-    # with clang-23, and every package's licence text) and the native-package build sit on top of the ~35 min
-    # dist + validation pipeline, so this lane needs more headroom than the
-    # PR lanes.
-    timeout-minutes: 90
+    timeout-minutes: 25
     permissions:
       contents: write   # create the Release + upload assets (tag pushes only)
       id-token: write   # mint the ambient OIDC token for keyless Sigstore signing
@@ -117,28 +120,11 @@ jobs:
             echo "${ghc_dir}/bin"
           } >> "${GITHUB_PATH}"
 
-      # GHC cached in the directory ghcup installs it to (pr-full-ci.yml says why).
+      # GHC and the cabal store, from the caches the preparation fills or, where
+      # one misses, from what this run's made (prepare.yml says why).
       - name: Restore GHC ${{ env.GHC_VERSION }}
         id: ghc-cache
         uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.GHC_DIR }}
-          key: ghc${{ env.GHC_VERSION }}-noble-v2
-
-      - name: Install GHC ${{ env.GHC_VERSION }} (only on a cache miss)
-        if: steps.ghc-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          ghcup install ghc "${GHC_VERSION}" --set
-          installed="$(ghcup whereis --directory ghc "${GHC_VERSION}")"
-          [ "${installed}" = "${GHC_DIR}/bin" ] || {
-            echo "::error::ghcup installed GHC at ${installed}, not under ${GHC_DIR}, which the cache holds"
-            exit 1
-          }
-
-      - name: Save GHC (only on a cache miss)
-        if: steps.ghc-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
         with:
           path: ${{ env.GHC_DIR }}
           key: ghc${{ env.GHC_VERSION }}-noble-v2
@@ -152,29 +138,17 @@ jobs:
             ~/.cabal/packages
             ~/.cabal/bin
           key: cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-${{ hashFiles('shake.cabal') }}-v3
-          restore-keys: |
-            cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-
 
-      - name: Update cabal package index (only on a cabal-store cache miss)
-        if: steps.cabal-cache.outputs.cache-matched-key == ''
-        run: cabal update
-
-      - name: Install Agda ${{ env.AGDA_VERSION }} (binary + store library)
-        run: cabal install "Agda-${AGDA_VERSION}" --overwrite-policy=always
-
-      # The shake executable's dependencies join the store (pr-full-ci.yml says why).
-      - name: Build the shake executable's dependencies into the store
-        run: cabal build --only-dependencies aletheia-build:exe:shake
-
-      - name: Save cabal store (persists the Agda build even if a later step fails)
-        if: steps.cabal-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+      - name: Download the toolchain this run made (only on a cache miss)
+        if: steps.ghc-cache.outputs.cache-hit != 'true' || steps.cabal-cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v8
         with:
-          path: |
-            ~/.cabal/store
-            ~/.cabal/packages
-            ~/.cabal/bin
-          key: cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-${{ hashFiles('shake.cabal') }}-v3
+          name: toolchain
+          path: ${{ runner.temp }}/toolchain
+
+      - name: Unpack the toolchain this run made (only on a cache miss)
+        if: steps.ghc-cache.outputs.cache-hit != 'true' || steps.cabal-cache.outputs.cache-hit != 'true'
+        run: tar --extract --zstd --absolute-names --file "${RUNNER_TEMP}/toolchain/toolchain.tar.zst"
 
       - name: Cache agda-stdlib ${{ env.STDLIB_VERSION }}
         uses: actions/cache@v6

@@ -128,7 +128,7 @@ WATCHED: tuple[WorkflowStep, ...] = (
         _CHECK_CPP_SLICES_CENSUS_BUILD,
     ),
     _watched(
-        PatternText(r"-m tools\.check_cpp_slices_census --compare\b"),
+        PatternText(r"-m tools\.check_cpp_slices_census --(compare|sweeps)\b"),
         _CHECK_CPP_SLICES_CENSUS,
     ),
     _watched(PatternText(r"-m tools\.benchmark_scope\b"), _OURS),
@@ -159,6 +159,7 @@ WATCHED: tuple[WorkflowStep, ...] = (
 _SETUP = Prose("sets up the runner, which a local run already is")
 _INSTALL = Prose("installs a tool on the runner, which a local run already has")
 _CACHE = Prose("keeps GitHub's caches")
+_HAND_OVER = Prose("hands what one job made to the jobs after it, which a local run has in place")
 _RELEASE = Prose("packages, signs or publishes a release, which only GitHub does")
 _TALLY = Prose("reads the result of the jobs it needs, which only GitHub has")
 _LOG = Prose("prints what the job found into its log, which only GitHub has")
@@ -177,6 +178,8 @@ EXEMPT: tuple[WorkflowStep, ...] = (
     _exempt(PatternText(r"\bcpp/toolchain/install\.sh\b"), _INSTALL),
     _exempt(PatternText(r'^\s*echo "build=\$\(clang-23 --version'), _CACHE),
     _exempt(PatternText(r'^\s*echo "CCACHE_DIR='), _SETUP),
+    _exempt(PatternText(r'^\s*echo "TOOLCHAIN_CACHED='), _CACHE),
+    _exempt(PatternText(r"^\s*tar --(create|extract) --zstd\b"), _HAND_OVER),
     _exempt(PatternText(r"^\s*ccache --(zero|show)-stats\b"), _CACHE),
     _exempt(PatternText(r"\bsudo apt-get\b"), _INSTALL),
     _exempt(PatternText(r"\bcpp/toolchain/apt_without_toolchain\.sh\b"), _INSTALL),

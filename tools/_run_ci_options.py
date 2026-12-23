@@ -59,7 +59,7 @@ class OptInOptions:
     # command — no gate drift between commit-time and push-time definitions.
     fast: bool = False
     # Run only these lanes, and the `build` prereq they all need: how the
-    # full-CI workflow spreads one sweep over two runners.  Empty runs every
+    # full-CI workflow spreads one sweep over several runners.  Empty runs every
     # lane.  Like the fast tier, a subset filter that never alters a step's
     # command, and a subset sweep vouches for no build-source digest, since it
     # is no evidence that every gate observed the tree.
@@ -156,7 +156,7 @@ def parse_args(argv: list[str] | None = None) -> OptInOptions:
     _add_lane(
         "mutation",
         "ALETHEIA_MUTATION_CHECK",
-        "mutation testing across 3 bindings (~30 min+)",
+        "mutation testing across the bindings (~30 min+)",
     )
     _add_lane(
         "coverage",
@@ -237,7 +237,7 @@ def parse_args(argv: list[str] | None = None) -> OptInOptions:
         help=(
             "Run only the named lanes (comma-separated, e.g. cpp,ubsan,asan) and the "
             "build prereq; an unknown lane name is refused.  How full CI spreads the "
-            "sweep over two runners; a subset sweep vouches for no build-source digest."
+            "sweep over several runners; a subset sweep vouches for no build-source digest."
         ),
     )
     args = parser.parse_args(argv)

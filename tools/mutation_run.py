@@ -812,6 +812,7 @@ KERNEL_PATHS: tuple[str, ...] = (
     "shake/",  # the build graph's rules
     "shake.cabal",
     "aletheia.agda-lib",
+    ".github/workflows/prepare.yml",  # GHC, Agda and the .so every lane takes on GitHub
 )
 _GLOBAL_MUTATION_PATHS: tuple[str, ...] = (
     *KERNEL_PATHS,

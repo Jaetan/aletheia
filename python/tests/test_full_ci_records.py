@@ -53,9 +53,9 @@ _Step = TypedDict(
 
 
 class _Job(TypedDict):
-    """A job of the workflow, by the key read here."""
+    """A job of the workflow, by the key read here; one calling a workflow has no steps."""
 
-    steps: list[_Step]
+    steps: NotRequired[list[_Step]]
 
 
 class _Workflow(TypedDict):
@@ -70,7 +70,7 @@ def _jobs() -> list[_Job]:
 
 
 def _sweeps(job: _Job) -> list[_Step]:
-    return [step for step in job["steps"] if _SWEEP in step.get("run", Prose(""))]
+    return [step for step in job.get("steps", []) if _SWEEP in step.get("run", Prose(""))]
 
 
 def _records(step: _Step) -> EnvValue | None:
@@ -90,7 +90,7 @@ def test_the_job_uploads_the_log_from_the_records_directory_its_sweep_names() ->
     jobs = [job for job in _jobs() if _sweeps(job)]
     assert jobs, f"no job of {_WORKFLOW.name} runs {_SWEEP}"
     for job in jobs:
-        steps = job["steps"]
+        steps = job.get("steps", [])
         (sweep,) = _sweeps(job)
         uploads = [step for step in steps if step.get("uses", Prose("")).startswith(_UPLOAD)]
         read = [step.get("with", _Inputs()).get("path") for step in uploads]

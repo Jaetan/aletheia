@@ -15,8 +15,8 @@
 # gates read counts, so a run's verdict does not rest on the runner's speed.
 # A manual run measures the one mode it is given.  Results are printed to the
 # log and uploaded as an artifact.
-# The toolchain setup mirrors pr-full-ci.yml and reuses its cache keys so the
-# Agda build and the clang-23 debs are warm if that workflow has run.
+# GHC, Agda and the kernel library come from the preparation every workflow
+# calls (prepare.yml).
 
 name: Benchmark
 
@@ -25,7 +25,7 @@ on:
   # workflow a filter skips reports nothing, which leaves a required check
   # pending.  Each leg asks instead whether the diff can move a measurement
   # (tools/benchmark_scope.py) and installs and measures only if it can, so a
-  # documentation-only change costs the scope question and nothing more.
+  # documentation-only change costs the preparation and the scope question.
   pull_request:
   # Manual: ad-hoc numbers with custom parameters (the gate is PR-only, so
   # exploratory dispatch runs are never gated).
@@ -65,18 +65,26 @@ defaults:
     shell: python3.14 -m tools.watch_step {0}
 
 jobs:
+  # GHC and Agda, then the kernel library, made once for the jobs below.
+  prepare:
+    uses: ./.github/workflows/prepare.yml
+
   benchmark:
     # One leg per mode: throughput and scaling on a pull request, the chosen
     # mode on a manual run.  Each leg reports its own check, so `load scaling`
     # can be required while throughput stays advisory, and a failed leg does
-    # not cancel the other.
+    # not cancel the other.  A required check whose job was skipped reads as
+    # passing, so the legs run whatever became of the preparation, and fail
+    # unless it succeeded.
+    needs: prepare
+    if: ${{ !cancelled() }}
     name: ${{ matrix.bench == 'scaling' && 'load scaling' || format('cross-language {0} (ubuntu-24.04)', matrix.bench) }}
     strategy:
       fail-fast: false
       matrix:
         bench: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', github.event.inputs.bench) || '["throughput", "scaling"]') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 25
     env:
       GHC_VERSION: '9.12.2'
       AGDA_VERSION: '2.9.0'
@@ -103,6 +111,11 @@ jobs:
           # runs (the venv itself is re-created each run; this saves the fetch).
           cache: pip
           cache-dependency-path: python/pyproject.toml
+
+      - name: The preparation succeeded
+        env:
+          RESULT: ${{ needs.prepare.result }}
+        run: test "${RESULT}" = success
 
       - name: Ensure a local `main` ref for `git diff main...HEAD`
         run: git fetch --no-tags origin +refs/heads/main:refs/heads/main || true
@@ -143,7 +156,8 @@ jobs:
             echo "${ghc_dir}/bin"
           } >> "${GITHUB_PATH}"
 
-      # GHC cached in the directory ghcup installs it to (pr-full-ci.yml says why).
+      # GHC and the cabal store, from the caches the preparation fills or, where
+      # one misses, from what this run's made (prepare.yml says why).
       - name: Restore GHC ${{ env.GHC_VERSION }}
         if: env.LANE_MEASURES != '0'
         id: ghc-cache
@@ -152,26 +166,6 @@ jobs:
           path: ${{ env.GHC_DIR }}
           key: ghc${{ env.GHC_VERSION }}-noble-v2
 
-      - name: Install GHC ${{ env.GHC_VERSION }} (only on a cache miss)
-        if: env.LANE_MEASURES != '0' && steps.ghc-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          ghcup install ghc "${GHC_VERSION}" --set
-          installed="$(ghcup whereis --directory ghc "${GHC_VERSION}")"
-          [ "${installed}" = "${GHC_DIR}/bin" ] || {
-            echo "::error::ghcup installed GHC at ${installed}, not under ${GHC_DIR}, which the cache holds"
-            exit 1
-          }
-
-      - name: Save GHC (only on a cache miss)
-        if: env.LANE_MEASURES != '0' && steps.ghc-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.GHC_DIR }}
-          key: ghc${{ env.GHC_VERSION }}-noble-v2
-
-      # Reuses pr-full-ci.yml's cabal cache key so the (15-20 min) Agda build is
-      # warm whenever that workflow has populated it.
       - name: Restore cabal store (Agda library + executable + deps)
         if: env.LANE_MEASURES != '0'
         id: cabal-cache
@@ -182,33 +176,17 @@ jobs:
             ~/.cabal/packages
             ~/.cabal/bin
           key: cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-${{ hashFiles('shake.cabal') }}-v3
-          restore-keys: |
-            cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-
 
-      # The index is refreshed only where no store was restored (pr-full-ci.yml
-      # says why).
-      - name: Update cabal package index (only on a cabal-store cache miss)
-        if: env.LANE_MEASURES != '0' && steps.cabal-cache.outputs.cache-matched-key == ''
-        run: cabal update
-
-      - name: Install Agda ${{ env.AGDA_VERSION }} (binary + store library)
-        if: env.LANE_MEASURES != '0'
-        run: cabal install "Agda-${AGDA_VERSION}" --overwrite-policy=always
-
-      # The shake executable's dependencies join the store (pr-full-ci.yml says why).
-      - name: Build the shake executable's dependencies into the store
-        if: env.LANE_MEASURES != '0'
-        run: cabal build --only-dependencies aletheia-build:exe:shake
-
-      - name: Save cabal store (only on a cache miss)
-        if: env.LANE_MEASURES != '0' && steps.cabal-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+      - name: Download the toolchain this run made (only on a cache miss)
+        if: env.LANE_MEASURES != '0' && (steps.ghc-cache.outputs.cache-hit != 'true' || steps.cabal-cache.outputs.cache-hit != 'true')
+        uses: actions/download-artifact@v8
         with:
-          path: |
-            ~/.cabal/store
-            ~/.cabal/packages
-            ~/.cabal/bin
-          key: cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-${{ hashFiles('shake.cabal') }}-v3
+          name: toolchain
+          path: ${{ runner.temp }}/toolchain
+
+      - name: Unpack the toolchain this run made (only on a cache miss)
+        if: env.LANE_MEASURES != '0' && (steps.ghc-cache.outputs.cache-hit != 'true' || steps.cabal-cache.outputs.cache-hit != 'true')
+        run: tar --extract --zstd --absolute-names --file "${RUNNER_TEMP}/toolchain/toolchain.tar.zst"
 
       - name: Cache agda-stdlib ${{ env.STDLIB_VERSION }}
         if: env.LANE_MEASURES != '0'
@@ -256,41 +234,18 @@ jobs:
         if: env.LANE_MEASURES != '0'
         run: cpp/toolchain/install.sh ~/llvm-cache clang-23 clang-tidy-23 libclang1-23 libclang-23-dev llvm-23-dev libstdc++-15-dev ccache fish rpm
 
-      # The build tree's C objects are the installed clang's: its version names
-      # them in the build-tree key, so another clang build starts a clean tree.
-      - name: Name the installed clang build
-        id: clang-build
+      # The kernel's tree this run's preparation built, so the build below only
+      # checks it (prepare.yml says what the tree holds).
+      - name: Download the kernel's tree this run built
         if: env.LANE_MEASURES != '0'
-        run: echo "build=$(clang-23 --version | sha256sum | cut -c1-16)" >> "${GITHUB_OUTPUT}"
-
-      # Restore the incremental build tree (Agda .agdai + MAlonzo .hs + the cabal
-      # foreign-lib build under haskell-shim/dist-newstyle) so `cabal run shake
-      # -- build` rebuilds ONLY what this commit changed instead of the whole
-      # tree (cold ~342s -> ~23s).  haskell-shim/dist-newstyle (the ~194 MB
-      # .o/.hi tree) is essential: it is the cabal foreign-lib build state that
-      # build/libaletheia-ffi.so is copied out of (shake/Rules/Library.hs `cp`), so
-      # omitting it forced cabal to recompile all 276 MAlonzo objects (~47s) on
-      # EVERY run.  Restore-ONLY: pr-full-ci.yml
-      # (and its push:main runs) seed and own this cache, and the shared
-      # restore-keys prefix means a brand-new PR warms from main's tree on its
-      # very first push.  Not saving here avoids a large double-upload and a
-      # concurrent-save race with pr-full-ci (cancel-in-progress is on).  Safe to
-      # share the key: Shake (ChangeModtimeAndDigest) and GHC (mi_src_hash) key
-      # on CONTENT, not mtime, which actions/cache resets — so `shake -- build`
-      # reproduces the exact current .so and the benchmark measures the PR's
-      # actual code.
-      - name: Restore incremental build tree (build/ + _build/ + dist-newstyle/)
-        if: env.LANE_MEASURES != '0'
-        uses: actions/cache/restore@v6
+        uses: actions/download-artifact@v8
         with:
-          path: |
-            build
-            _build
-            dist-newstyle
-            haskell-shim/dist-newstyle
-          key: build-tree-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-stdlib${{ env.STDLIB_VERSION }}-clang${{ steps.clang-build.outputs.build }}-${{ github.sha }}
-          restore-keys: |
-            build-tree-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-stdlib${{ env.STDLIB_VERSION }}-clang${{ steps.clang-build.outputs.build }}-
+          name: kernel-tree
+          path: ${{ runner.temp }}/kernel-tree
+
+      - name: Unpack the kernel's tree (build/ + _build/ + dist-newstyle/)
+        if: env.LANE_MEASURES != '0'
+        run: tar --extract --zstd --file "${RUNNER_TEMP}/kernel-tree/kernel-tree.tar.zst"
 
       - name: Build the FFI library (libaletheia-ffi.so)
         if: env.LANE_MEASURES != '0'

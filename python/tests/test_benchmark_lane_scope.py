@@ -39,12 +39,14 @@ _WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ben
 _QUESTION_STEP = Prose("Does this diff move a measurement?")
 _NOTHING_STEP = Prose("Nothing to measure on this diff")
 
-# What a leg runs whatever its scope: the steps that reach the decision, and the
-# one that prints whatever was measured.  Everything else installs, builds,
+# What a leg runs whatever its scope: the steps that reach the decision, the
+# reading of the preparation's result among them, and the one that prints
+# whatever was measured.  Everything else installs, builds,
 # measures, gates or uploads, and reads the decision.
 _UNGATED_STEPS = (
     Prose("Checkout (full history, for the diff the scope reads)"),
     Prose("Set up Python 3.14.10"),
+    Prose("The preparation succeeded"),
     Prose("Ensure a local `main` ref for `git diff main...HEAD`"),
     Prose("Create the dev venv (python/.venv) with aletheia installed"),
     _QUESTION_STEP,

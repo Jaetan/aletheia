@@ -14,11 +14,11 @@ decides both is pinned: the plugin's release and patches, the configuration
 and the slicing, so the gate runs when the branch moves one of them
 (``tools/pin_scope.py``) and costs nothing otherwise.
 
-The gate has three faces, since the whole tree's census needs a compiler, the
+The gate has four faces, since the whole tree's census needs a compiler, the
 merge has none, and a local run sweeps the tree whole and writes no slice's
 report.  ``--census`` builds the whole tree in the lane's own directory,
 dry-runs it and writes the census as ``cpp-mull-whole.json`` beside the lane's
-reports under ``benchmarks/mutation/<short sha>/``, so the first leg's
+reports under ``benchmarks/mutation/<short sha>/``, so the census lane's
 artifact carries it.  ``--compare DIR`` finds every slice's sweep report and
 the census under ``DIR``, each exactly once, unions the slices as the merge
 does and holds the union's identifiers to the census's.  It reads ``DIR``
@@ -29,16 +29,17 @@ tree under its leg's configuration, as a leg does, dry-runs it into a
 directory of the gate's own beside a copy of the census ``--census``
 recorded, and compares that directory as ``--compare`` does.
 
-The local face reads dry runs where the merge reads sweeps, so ``--census``
-also holds the sweep report beside it, the whole tree's in a local run or a
-slice's in a CI leg, to a dry run of the build it swept: the two list one set.
+The local face reads dry runs where the merge reads sweeps, so a sweep report is
+held to a dry run of the build it swept, the two listing one set: ``--census``
+holds the whole tree's, which a local run leaves beside the census, and
+``--sweeps`` a slice's, which a CI leg leaves, over the tree the sweep built.
 
 Exits 0 when the union is the census or nothing the fact rests on moved, 1
 when a slice repeats an identifier, the union and the census differ or a sweep
 and a dry run of its build list different mutants, and 2 when the claim
 cannot be reached: a tool is missing, a tree does not build, a dry run writes
-no report, no census is recorded, or a report is missing or repeated under
-``DIR``.
+no report, no census is recorded, ``--sweeps`` finds no slice's sweep report,
+or a report is missing or repeated under ``DIR``.
 """
 
 from __future__ import annotations
@@ -164,7 +165,7 @@ def _wanted_reports() -> dict[ReportName, Prose]:
         ReportName(f"{leg.report_name}.json"): Prose(f"run the lane at stage {leg.slice_no}")
         for leg in sliced_legs()
     }
-    wanted[ReportName(CPP_WHOLE_CENSUS)] = Prose("run --census in the first leg")
+    wanted[ReportName(CPP_WHOLE_CENSUS)] = Prose("run --census in the census lane")
     return wanted
 
 
@@ -240,42 +241,54 @@ def _dry_run(cmake: CommandWord, leg: CppLeg, work: Path) -> Path | None:
     return report
 
 
+def _artifact_dir() -> Path:
+    """Name the directory this commit's reports lie in."""
+    return ARTIFACT_BASE / short_sha(REPO_ROOT)
+
+
 def _recorded_census() -> Path:
     """Name where the whole tree's census lies, beside this commit's reports."""
-    return ARTIFACT_BASE / short_sha(REPO_ROOT) / CPP_WHOLE_CENSUS
+    return _artifact_dir() / CPP_WHOLE_CENSUS
 
 
-def _sweeps_held(artifact_dir: Path, whole: Sequence[MutantId], work: Path) -> ExitStatus:
-    """Hold each sweep report in ``artifact_dir`` to a dry run of the build it swept.
+def _sweep_held(leg: CppLeg, dry: Sequence[MutantId], swept: Path) -> ExitStatus:
+    """Hold the sweep report ``swept`` to the mutants a dry run of the leg's build lists."""
+    difference = sweep_difference(leg, dry, _identifiers(_load(swept)))
+    if difference is not None:
+        emit(f"{GATE}: {difference}")
+        return ExitStatus(1)
+    emit(f"{GATE}: the {leg} leg's sweep reports the {len(set(dry))} mutants its dry run lists")
+    return ExitStatus(0)
 
-    The whole tree's dry run is the census; a slice's is run into ``work`` over
-    the tree its sweep built, which is not rebuilt.
+
+def sweeps() -> ExitStatus:
+    """Hold each slice's sweep report beside this commit's to a dry run of the build it swept.
+
+    The dry run goes over the tree the sweep built, which is not rebuilt, into
+    a directory of the gate's own.  A leg sweeps one slice, so one report is
+    what it has; with none there is nothing to hold, and no answer.
     """
+    artifact_dir = _artifact_dir()
+    swept = {leg: artifact_dir / f"{leg.report_name}.json" for leg in sliced_legs()}
+    present = {leg: report for leg, report in swept.items() if report.is_file()}
+    if not present:
+        emit(f"{GATE}: no slice's sweep report in {artifact_dir}: run the lane at a slice's stage")
+        return ExitStatus(2)
     status = ExitStatus(0)
-    for leg in (CppLeg(), *sliced_legs()):
-        swept = artifact_dir / f"{leg.report_name}.json"
-        if not swept.is_file():
-            continue
-        dry = whole
-        if leg.slice_no is not None:
-            leg_dir = work / leg.report_name
+    with tempfile.TemporaryDirectory(prefix="cpp-sweeps-") as scratch:
+        for leg, report in present.items():
+            leg_dir = Path(scratch) / leg.report_name
             leg_dir.mkdir()
-            report = dry_run_report(leg, leg_dir)
-            if isinstance(report, str):
-                emit(f"{GATE}: {report}")
+            dry = dry_run_report(leg, leg_dir)
+            if isinstance(dry, str):
+                emit(f"{GATE}: {dry}")
                 return ExitStatus(2)
-            dry = _identifiers(_load(report))
-        difference = sweep_difference(leg, dry, _identifiers(_load(swept)))
-        if difference is not None:
-            emit(f"{GATE}: {difference}")
-            status = ExitStatus(1)
-            continue
-        emit(f"{GATE}: the {leg} leg's sweep reports the {len(set(dry))} mutants its dry run lists")
+            status = max(status, _sweep_held(leg, _identifiers(_load(dry)), report))
     return status
 
 
 def census() -> ExitStatus:
-    """Record the whole tree's census beside the reports, and hold each sweep there to a dry run.
+    """Record the whole tree's census beside the reports, and hold its own sweep there to it.
 
     The whole tree is built as the lane builds it and dry-run.  The build's
     log and the dry run's reports go to a directory of the gate's own: a local
@@ -296,7 +309,8 @@ def census() -> ExitStatus:
         whole = _identifiers(_load(report))
         _ = shutil.move(report, recorded)
         emit(f"{GATE}: the whole tree carries {len(whole)} mutants, recorded in {recorded}")
-        return _sweeps_held(recorded.parent, whole, work)
+    swept = recorded.parent / f"{CppLeg().report_name}.json"
+    return _sweep_held(CppLeg(), whole, swept) if swept.is_file() else ExitStatus(0)
 
 
 def dry_run_slices() -> ExitStatus:
@@ -355,6 +369,11 @@ def main() -> ExitStatus:
         action="store_true",
         help="build and dry-run each slice as its leg does, and hold their union to the census",
     )
+    _ = face.add_argument(
+        "--sweeps",
+        action="store_true",
+        help="hold each slice's sweep report beside this commit's to a dry run of its build",
+    )
     args = parser.parse_args()
     repo_root = git_toplevel()
     if not gate_runs(PinGate.CPP_SLICES_CENSUS, repo_root):
@@ -363,6 +382,8 @@ def main() -> ExitStatus:
         return census()
     if args.slices:
         return dry_run_slices()
+    if args.sweeps:
+        return sweeps()
     return compare(cast("Path", args.compare))
 
 

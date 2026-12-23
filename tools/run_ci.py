@@ -36,9 +36,9 @@ serially (default) or concurrently (``--parallel`` — see
 pass: a step names, as its ``needs``, the build or the earlier steps of its
 lane whose output it reads, and the summary counts and names each step not
 run with the step it needed.  ``--lanes`` runs the named
-lanes alone, ``build`` still first: full CI runs the sweep in two parts on two
-runners (``.github/workflows/pr-full-ci.yml``), and a sweep of some lanes
-records no build-source digest.  The always-on steps, by lane:
+lanes alone, ``build`` still first: full CI runs the sweep in parts, each on a
+runner of its own (``.github/workflows/pr-full-ci.yml``), and a sweep of some
+lanes records no build-source digest.  The always-on steps, by lane:
 
   Agda gates:
     - build           — produces libaletheia-ffi.so with a plain

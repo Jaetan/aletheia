@@ -4,9 +4,8 @@
 # Scheduled bundle validation — the between-releases counterpart of the
 # publish gate in release.yml.  Nothing else runs `shake dist` between release
 # cuts, so staging / installer-recipe / binding rot would otherwise surface
-# only at the NEXT release.  Independent jobs, molded on pr-heavy-lanes.yml
-# (same toolchain steps + shared cache keys, but for release-replay's C++
-# toolchain, which it installs from an empty directory):
+# only at the NEXT release.  Independent jobs, with the shared cache keys but
+# for release-replay's C++ toolchain, which it installs from an empty directory:
 #
 #   * head-dist — builds an UNSIGNED `shake dist` from the current default
 #     branch and runs tools/bundle_validate.py against it with every compiled
@@ -58,11 +57,16 @@ defaults:
     shell: python3.14 -m tools.watch_step {0}
 
 jobs:
+  # GHC and Agda, then the kernel library, made once for the jobs below.
+  prepare:
+    uses: ./.github/workflows/prepare.yml
+
   # ── Job 1: build a fresh (unsigned) dist from HEAD and validate it ─────────
   head-dist:
     name: validate a fresh dist from HEAD
+    needs: prepare
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 25
     steps:
       - name: Checkout (full history)
         uses: actions/checkout@v7
@@ -97,28 +101,11 @@ jobs:
             echo "${ghc_dir}/bin"
           } >> "${GITHUB_PATH}"
 
-      # GHC cached in the directory ghcup installs it to (pr-full-ci.yml says why).
+      # GHC and the cabal store, from the caches the preparation fills or, where
+      # one misses, from what this run's made (prepare.yml says why).
       - name: Restore GHC ${{ env.GHC_VERSION }}
         id: ghc-cache
         uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.GHC_DIR }}
-          key: ghc${{ env.GHC_VERSION }}-noble-v2
-
-      - name: Install GHC ${{ env.GHC_VERSION }} (only on a cache miss)
-        if: steps.ghc-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          ghcup install ghc "${GHC_VERSION}" --set
-          installed="$(ghcup whereis --directory ghc "${GHC_VERSION}")"
-          [ "${installed}" = "${GHC_DIR}/bin" ] || {
-            echo "::error::ghcup installed GHC at ${installed}, not under ${GHC_DIR}, which the cache holds"
-            exit 1
-          }
-
-      - name: Save GHC (only on a cache miss)
-        if: steps.ghc-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
         with:
           path: ${{ env.GHC_DIR }}
           key: ghc${{ env.GHC_VERSION }}-noble-v2
@@ -132,29 +119,17 @@ jobs:
             ~/.cabal/packages
             ~/.cabal/bin
           key: cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-${{ hashFiles('shake.cabal') }}-v3
-          restore-keys: |
-            cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-
 
-      - name: Update cabal package index (only on a cabal-store cache miss)
-        if: steps.cabal-cache.outputs.cache-matched-key == ''
-        run: cabal update
-
-      - name: Install Agda ${{ env.AGDA_VERSION }} (binary + store library)
-        run: cabal install "Agda-${AGDA_VERSION}" --overwrite-policy=always
-
-      # The shake executable's dependencies join the store (pr-full-ci.yml says why).
-      - name: Build the shake executable's dependencies into the store
-        run: cabal build --only-dependencies aletheia-build:exe:shake
-
-      - name: Save cabal store (only on a cache miss)
-        if: steps.cabal-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+      - name: Download the toolchain this run made (only on a cache miss)
+        if: steps.ghc-cache.outputs.cache-hit != 'true' || steps.cabal-cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v8
         with:
-          path: |
-            ~/.cabal/store
-            ~/.cabal/packages
-            ~/.cabal/bin
-          key: cabal-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-${{ hashFiles('shake.cabal') }}-v3
+          name: toolchain
+          path: ${{ runner.temp }}/toolchain
+
+      - name: Unpack the toolchain this run made (only on a cache miss)
+        if: steps.ghc-cache.outputs.cache-hit != 'true' || steps.cabal-cache.outputs.cache-hit != 'true'
+        run: tar --extract --zstd --absolute-names --file "${RUNNER_TEMP}/toolchain/toolchain.tar.zst"
 
       - name: Cache agda-stdlib ${{ env.STDLIB_VERSION }}
         uses: actions/cache@v6
@@ -201,28 +176,16 @@ jobs:
       - name: Install C++ toolchain (clang-23 from apt.llvm.org)
         run: cpp/toolchain/install.sh ~/llvm-cache clang-23 clang-tidy-23 libclang1-23 libclang-23-dev llvm-23-dev libstdc++-15-dev ccache fish rpm
 
-      # The build tree's C objects are the installed clang's: its version names
-      # them in the build-tree key, so another clang build starts a clean tree.
-      - name: Name the installed clang build
-        id: clang-build
-        run: echo "build=$(clang-23 --version | sha256sum | cut -c1-16)" >> "${GITHUB_OUTPUT}"
-
-      # After the toolchain, whose clang build its key names.  Restore-only: the
-      # exact-sha tree is seeded by pr-full-ci's push:main
-      # runs (the one workflow that saves it, same key + prefix), so
-      # a weekly run restores the newest match and the `.so` build inside
-      # `shake dist` is incremental instead of cold.
-      - name: Restore incremental build tree (build/ + _build/ + dist-newstyle/)
-        uses: actions/cache/restore@v6
+      # The kernel's tree this run's preparation built, so the `.so` build inside
+      # `shake dist` only checks it.
+      - name: Download the kernel's tree this run built
+        uses: actions/download-artifact@v8
         with:
-          path: |
-            build
-            _build
-            dist-newstyle
-            haskell-shim/dist-newstyle
-          key: build-tree-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-stdlib${{ env.STDLIB_VERSION }}-clang${{ steps.clang-build.outputs.build }}-${{ github.sha }}
-          restore-keys: |
-            build-tree-${{ runner.os }}-ghc${{ env.GHC_VERSION }}-agda${{ env.AGDA_VERSION }}-stdlib${{ env.STDLIB_VERSION }}-clang${{ steps.clang-build.outputs.build }}-
+          name: kernel-tree
+          path: ${{ runner.temp }}/kernel-tree
+
+      - name: Unpack the kernel's tree (build/ + _build/ + dist-newstyle/)
+        run: tar --extract --zstd --file "${RUNNER_TEMP}/kernel-tree/kernel-tree.tar.zst"
 
       - name: Build the distribution tarball (unsigned)
         # --keep-going: every gate dist needs reports, whichever fails first.
@@ -286,7 +249,7 @@ jobs:
   release-replay:
     name: validate the latest published Release
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       # The validator's consumer fixtures + scenario .dbc live in the repo;
       # the artifact under test is the downloaded Release tarball.

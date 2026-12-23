@@ -1,13 +1,15 @@
 # SPDX-FileCopyrightText: 2025 Nicolas Pelletier
 # SPDX-License-Identifier: BSD-2-Clause
-"""The heavy-lanes workflow carries the C++ legs and the Python and Go shards, and one merge.
+"""The heavy-lanes workflow carries the C++ legs, the Python and Go shards, and one merge.
 
 ``.github/workflows/pr-heavy-lanes.yml`` gives every leg ``sliced_legs`` names
 and every Python and Go shard a lane of its own, uploads each one's reports under a name
 the merge job's download patterns reach, and the required check reports the
-lanes and the merge together.  A slice or a shard with no lane, a part whose
-artifact the merge cannot see, or a required check that reads only one of the
-two jobs would each pass silently on the runner, so the wiring is held here.
+lanes and the merge together.  One more C++ lane records the whole tree's
+census, and one job makes the Mull every C++ lane takes.  A slice or a shard
+with no lane, a part whose artifact the merge cannot see, or a required check
+that reads only one of the two jobs would each pass silently on the runner, so
+the wiring is held here.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from typing import cast
 
 import yaml
 from _toolchain_rows import INSTALL, ArchivePackage, PackageList, toolchain_key
+from _workflows import JobId
 
 from tools.mutation_cpp_legs import (
     CPP_LEGS_ENV,
@@ -49,12 +52,19 @@ from tools.mutation_rust import (
     RustJob,
     job_binding,
 )
+from tools.pin_scope import PinGate
 
 _WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "pr-heavy-lanes.yml"
-_LANE_JOB = "mutation-lane"
+_MULL_JOB = JobId("mull")
+_LANE_JOB = JobId("mutation-lane")
 _MERGE_JOB = "mutation-merge"
 _REQUIRED_JOB = "mutation"
 _REQUIRED_CHECK = "mutation testing"
+# The stage of the C++ lane that sweeps nothing and records the whole tree's census.
+_CENSUS_STAGE = "census"
+
+# Where the Mull build lies, in the job that makes it and in each lane that takes it.
+_MULL_DIRECTORY = "~/mull-bin"
 
 type Step = dict[str, object]
 type Job = dict[str, object]
@@ -76,9 +86,9 @@ def _steps(job: str) -> list[Step]:
     return cast("list[Step]", _jobs()[job]["steps"])
 
 
-def _lane_installed() -> PackageList:
-    """Return the packages the mutation lane's install from the toolchain cache names."""
-    runs = [str(step.get("run", "")).strip() for step in _steps(_LANE_JOB)]
+def _installed(job: JobId) -> PackageList:
+    """Return the packages a job's install from the toolchain cache names."""
+    runs = [str(step.get("run", "")).strip() for step in _steps(job)]
     (run,) = (run for run in runs if INSTALL.fullmatch(run))
     return tuple(ArchivePackage(word) for word in run.split()[2:])
 
@@ -110,18 +120,22 @@ def _artifact_name(lane: str) -> str:
 
 
 def test_every_slice_is_one_leg_and_no_lane_sweeps_the_whole_tree() -> None:
-    """One matrix entry per leg, named by its slice, and no entry sweeps more."""
+    """One matrix entry per leg, named by its slice, and no entry sweeps more.
+
+    The one C++ entry beside them is the census lane's, whose stage no sweep
+    reads, since the sweep step does not run at it.
+    """
     entries = _matrix()
     assert len({str(entry["lane"]) for entry in entries}) == len(entries)
     cpp = [entry for entry in entries if entry["binding"] == "cpp"]
-    assert len(cpp) == len(sliced_legs())
+    assert [entry["lane"] for entry in cpp if entry["stage"] == _CENSUS_STAGE] == ["cpp-census"]
+    assert len(cpp) == len(sliced_legs()) + 1
     for leg in sliced_legs():
         legs = [entry for entry in cpp if entry["stage"] == str(leg.slice_no)]
         assert len(legs) == 1, str(leg)
         assert legs[0]["lane"] == leg.binding
         assert legs[0]["skip_cpp"] == ""
     for entry in entries:
-        assert isinstance(entry["timeout"], int)
         assert "slice" not in entry
         if entry["binding"] != "cpp":
             assert entry["stage"] == ""
@@ -212,7 +226,7 @@ def test_the_cpp_legs_keep_a_compiler_cache_of_their_own() -> None:
         assert "${{ matrix.lane }}" in key
         # The toolchain deb key, verbatim: hashing the compiler by content
         # does not reach the LLVM runtime beside it, and that key pins it.
-        assert toolchain_key(_lane_installed()) in key
+        assert toolchain_key(_installed(_LANE_JOB)) in key
 
 
 def test_the_mull_build_is_cached_against_the_toolchain_it_was_built_with() -> None:
@@ -222,14 +236,61 @@ def test_the_mull_build_is_cached_against_the_toolchain_it_was_built_with() -> N
     upstream release of the same major, which moves the toolchain deb key,
     would otherwise restore binaries built against the LLVM it replaces.
     """
-    caches = [
+    caches = {
+        str(step["uses"]).split("@", maxsplit=1)[0]: _with(step)
+        for step in _steps(_MULL_JOB)
+        if _with(step).get("path") == _MULL_DIRECTORY
+        and str(step.get("uses", "")).startswith("actions/cache")
+    }
+    assert set(caches) == {"actions/cache/restore", "actions/cache/save"}
+    (key,) = {given["key"] for given in caches.values()}
+    assert toolchain_key(_installed(_MULL_JOB)) in key
+
+
+def test_every_cpp_lane_takes_the_mull_its_run_made() -> None:
+    """One job hands Mull over wherever a C++ lane has work, and only C++ lanes take it.
+
+    The upload waits on the scope alone: gated on a cache miss as the build is,
+    it would leave every lane of a run that found Mull cached with none.  The
+    lanes start on the preparation's success alone, so a Mull that did not
+    build stops no other binding's lane.
+    """
+    uploads = [
+        step
+        for step in _steps(_MULL_JOB)
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+    ]
+    assert len(uploads) == 1
+    assert uploads[0]["if"] == "env.LANE_SWEEPS != '0'"
+    downloads = [
         step
         for step in _steps(_LANE_JOB)
-        if "mull" in str(step.get("id", ""))
-        and str(step.get("uses", "")).startswith("actions/cache")
+        if str(step.get("uses", "")).startswith("actions/download-artifact@")
+        and _with(step)["name"] == _with(uploads[0])["name"]
     ]
-    assert len(caches) == 1
-    assert toolchain_key(_lane_installed()) in str(_with(caches[0])["key"])
+    assert len(downloads) == 1
+    assert downloads[0]["if"] == "env.LANE_SWEEPS != '0' && matrix.binding == 'cpp'"
+    assert _with(uploads[0])["path"] == _with(downloads[0])["path"] == _MULL_DIRECTORY
+    lanes = _jobs()[_LANE_JOB]
+    assert lanes["needs"] == ["prepare", _MULL_JOB]
+    assert lanes["if"] == "${{ !cancelled() && needs.prepare.result == 'success' }}"
+
+
+def test_the_census_lane_records_the_census_and_the_first_leg_holds_its_own_sweep() -> None:
+    """Each face of the census gate runs on one lane, and the census lane asks for its pins."""
+    steps = _steps(_LANE_JOB)
+    faces = {
+        str(step["run"]).rsplit(" ", maxsplit=1)[1]: str(step["if"])
+        for step in steps
+        if "tools.check_cpp_slices_census" in str(step.get("run"))
+    }
+    assert set(faces) == {"--sweeps", "--census"}
+    assert "matrix.stage == '1'" in faces["--sweeps"]
+    assert f"matrix.stage == '{_CENSUS_STAGE}'" in faces["--census"]
+    (asked,) = (
+        str(step["run"]) for step in steps if "tools.mutation_scope" in str(step.get("run"))
+    )
+    assert f"matrix.stage == '{_CENSUS_STAGE}' && '--pin-gate {PinGate.CPP_SLICES_CENSUS}'" in asked
 
 
 def test_the_cpp_legs_save_only_the_cache_their_run_used() -> None:

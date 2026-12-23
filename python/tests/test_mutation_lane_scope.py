@@ -18,13 +18,13 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, NewType, cast
+from typing import TYPE_CHECKING, NamedTuple, NewType, cast
 
 import pytest
 import yaml
 
 from tools import mutation_run, mutation_scope
-from tools._common import RelPath
+from tools._common import EnvValue, RelPath
 from tools.mutation_run import REPO_ROOT
 from tools.pin_scope import PinGate, rests_on
 
@@ -50,8 +50,10 @@ _UNGATED_STEPS = (
 
 # The sweep runs where the scope sweeps nothing, and otherwise once the lane's
 # setup, ending at the FFI build, passed, whatever a check before it answered.
+# The census lane sweeps nothing at any scope.
 _SWEEP_CONDITION = (
-    "${{ !cancelled() && (env.LANE_SWEEPS == '0' || steps.ready.outcome == 'success') }}"
+    "${{ !cancelled() && matrix.stage != 'census'"
+    " && (env.LANE_SWEEPS == '0' || steps.ready.outcome == 'success') }}"
 )
 
 type Step = dict[str, object]
@@ -183,6 +185,66 @@ def test_the_answer_is_written_where_the_workflow_reads_it(
     assert env_file.read_text(encoding="utf-8") == (
         f"EXISTING=kept\n{mutation_scope.SWEEPS_VAR}={written}\n"
     )
+
+
+class _PinGateCase(NamedTuple):
+    """A lane naming its one gate: whether its binding sweeps, whether the gate runs, the line."""
+
+    sweeps: bool
+    runs: bool
+    written: EnvValue
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        _PinGateCase(sweeps=True, runs=True, written=EnvValue("1")),
+        _PinGateCase(sweeps=True, runs=False, written=EnvValue("0")),
+        _PinGateCase(sweeps=False, runs=True, written=EnvValue("0")),
+    ],
+)
+def test_a_lane_of_one_pin_gate_has_work_only_where_that_gate_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: _PinGateCase
+) -> None:
+    """The gate is asked by name, and only of a lane whose binding is in scope."""
+    asked: list[PinGate] = []
+
+    def gate_runs(gate: PinGate, _repo_root: Path) -> bool:
+        asked.append(gate)
+        return case.runs
+
+    in_scope = {"cpp"} if case.sweeps else {"go"}
+    monkeypatch.setattr(mutation_scope, "bindings_in_scope", _answering(in_scope))
+    monkeypatch.setattr(mutation_scope, "gate_runs", gate_runs)
+    env_file = tmp_path / "github.env"
+    monkeypatch.setenv("GITHUB_ENV", str(env_file))
+    assert mutation_scope.main(["--binding", "cpp", "--pin-gate", "cpp-slices-census"]) == 0
+    assert env_file.read_text(encoding="utf-8") == f"{mutation_scope.SWEEPS_VAR}={case.written}\n"
+    assert asked == ([PinGate.CPP_SLICES_CENSUS] if case.sweeps else [])
+
+
+def test_a_lane_naming_no_pin_gate_asks_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A sweeping lane has work wherever its binding is in scope, whatever pin moved."""
+
+    def refused(_gate: PinGate, _repo_root: Path) -> bool:
+        msg = "a lane naming no gate asked for one"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(mutation_scope, "bindings_in_scope", _answering({"cpp"}))
+    monkeypatch.setattr(mutation_scope, "gate_runs", refused)
+    env_file = tmp_path / "github.env"
+    monkeypatch.setenv("GITHUB_ENV", str(env_file))
+    assert mutation_scope.main(["--binding", "cpp"]) == 0
+    assert env_file.read_text(encoding="utf-8") == f"{mutation_scope.SWEEPS_VAR}=1\n"
+
+
+def test_a_pin_gate_no_one_defines_is_refused() -> None:
+    """A lane naming an unknown gate must fail, not install for a gate it cannot run."""
+    with pytest.raises(SystemExit) as refusal:
+        _ = mutation_scope.main(["--binding", "cpp", "--pin-gate", "no-such-gate"])
+    assert refusal.value.code == 2
 
 
 def test_a_binding_no_runner_has_is_refused() -> None:
