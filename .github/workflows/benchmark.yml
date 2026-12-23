@@ -349,7 +349,7 @@ jobs:
           # -S cpp: CMakeLists.txt lives in cpp/, not the repo root.
           cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=clang-23 -DCMAKE_CXX_COMPILER=clang++-23
-          cmake --build cpp/build --target benchmark
+          cmake --build cpp/build --target benchmark --parallel "$(($(nproc) < 8 ? $(nproc) : 8))"
 
       - name: Build the Go benchmark
         if: env.LANE_MEASURES != '0'

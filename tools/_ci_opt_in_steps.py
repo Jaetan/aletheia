@@ -14,6 +14,7 @@ import shlex
 from typing import TYPE_CHECKING
 
 from tools._common import BUILD_STEP, CPP_COMPILERS
+from tools._resources import cpp_build_jobs
 
 if TYPE_CHECKING:
     from tools._run_ci_options import OptInOptions
@@ -162,6 +163,6 @@ def sanitizer_ctest_cmd(sanitizer: str, cpp_lib: str, *, env: str = "") -> str:
         f"cmake -B {tree} -DALETHEIA_SANITIZER={sanitizer} {CPP_COMPILERS} > /dev/null"
         f" && {{ grep -qx 'ALETHEIA_SANITIZER:STRING={sanitizer}' {tree}/CMakeCache.txt"
         f" || {{ echo '{tree} is configured without the {sanitizer} sanitizer'; exit 1; }}; }}"
-        f" && cmake --build {tree}"
+        f" && cmake --build {tree} --parallel {cpp_build_jobs()}"
         f" && ALETHEIA_LIB={cpp_lib} {prefix}ctest --test-dir {tree}"
     )

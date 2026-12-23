@@ -31,6 +31,8 @@ from typing import NewType
 Cpu = NewType("Cpu", int)
 # CPUs as ``taskset -c`` reads them, their numbers joined by commas.
 CpuList = NewType("CpuList", str)
+# How many units one build compiles at once.
+BuildJobs = NewType("BuildJobs", int)
 
 # Cores held back locally so the WSL2 host stays interactive (the
 # all-cores-100 % freeze hazard).  CI runners need no reserve.
@@ -38,6 +40,11 @@ _LOCAL_CORE_RESERVE = 2
 # Local memory ceiling (MiB).  The WSL2 effective budget is well under the
 # host's physical RAM; staying beneath it avoids the OOM crash-restart.
 _LOCAL_MEM_CAP_MB = 30 * 1024
+# Compiles in flight at once in one build of the C++ binding.  One compile held
+# at most 670 MiB when measured over the test tree and both sanitizers' trees,
+# and 492 MB under the mutation plugin, so eight stay under 6 GiB, and two such
+# builds, as many as a parallel sweep holds at once, under 12.
+CPP_BUILD_JOBS_CAP = BuildJobs(8)
 # Fallback when ``/proc/meminfo`` is unreadable (non-Linux, sandbox): assume a
 # small machine rather than risk overcommitting.
 _MEM_FALLBACK_MB = 4096
@@ -81,6 +88,15 @@ def cpu_budget() -> int:
     if is_ci():
         return cpus
     return max(1, cpus - _LOCAL_CORE_RESERVE)
+
+
+def cpp_build_jobs() -> BuildJobs:
+    """Return how many units one build of the C++ binding compiles at once.
+
+    ``cmake --build`` compiles one at a time when it is told no count, and
+    starts every compile that is ready when it is told ``--parallel`` alone.
+    """
+    return BuildJobs(min(detect_cpus(), CPP_BUILD_JOBS_CAP))
 
 
 def _mem_available_mb() -> int | None:

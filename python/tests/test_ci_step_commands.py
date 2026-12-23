@@ -51,7 +51,7 @@ from tools._common import (
     run_capture,
 )
 from tools._markdown import code_blocks
-from tools._resources import cpu_budget
+from tools._resources import cpp_build_jobs, cpu_budget
 from tools._run_ci_options import LaneName, OptInLanes
 from tools._scheduler import unmet_needs
 
@@ -267,7 +267,9 @@ def _held_steps(repo: Path) -> dict[GateName, HeldStep]:
     return {
         GateName("cpp configure"): HeldStep(configured(_TEST_BUILD), repo / "cpp", cpp),
         GateName("cpp build"): HeldStep(
-            ShellLine(f"cmake --build {_TEST_BUILD}"), repo / "cpp", cpp
+            ShellLine(f"cmake --build {_TEST_BUILD} --parallel {cpp_build_jobs()}"),
+            repo / "cpp",
+            cpp,
         ),
         GateName("ctest"): HeldStep(
             ShellLine(f"ALETHEIA_LIB={lib} ctest --test-dir {_TEST_BUILD}"), repo / "cpp", cpp

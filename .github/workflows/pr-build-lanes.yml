@@ -417,7 +417,7 @@ jobs:
           # default source dir when only -B is given).  The first run failed
           # with "source directory does not contain CMakeLists.txt".
           cmake -S cpp -B cpp/build -DCMAKE_C_COMPILER=clang-23 -DCMAKE_CXX_COMPILER=clang++-23 > /dev/null
-          cmake --build cpp/build --target stability_bench
+          cmake --build cpp/build --target stability_bench --parallel "$(($(nproc) < 8 ? $(nproc) : 8))"
 
       # Every gate the harnesses hold is an exact count (docs/STABILITY_BENCH.yaml):
       # descriptors, threads, handles and the kernel's allocated bytes per

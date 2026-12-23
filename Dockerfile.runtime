@@ -164,7 +164,7 @@ COPY --from=runtime /opt/aletheia /opt/aletheia
 RUN cmake -S /opt/aletheia/bindings/cpp -B /build \
         -DCMAKE_C_COMPILER=clang-23 -DCMAKE_CXX_COMPILER=clang++-23 \
         -DCMAKE_BUILD_TYPE=Release && \
-    cmake --build /build --parallel && \
+    cmake --build /build --parallel "$(($(nproc) < 8 ? $(nproc) : 8))" && \
     echo cpp > /verified
 
 # Licences: the image is redistributed whole, so every package in it owes its

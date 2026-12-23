@@ -42,7 +42,7 @@ from tools._common import (
     PYTEST_SUITE_ARGS,
     GateName,
 )
-from tools._resources import cpu_budget
+from tools._resources import cpp_build_jobs, cpu_budget
 
 if TYPE_CHECKING:
     from tools._run_ci_options import OptInOptions
@@ -470,7 +470,7 @@ def _run_binding_tests(runner: Runner) -> None:
     )
     runner.step(
         CPP_BUILD_STEP,
-        "cmake --build build",
+        f"cmake --build build --parallel {cpp_build_jobs()}",
         cwd=runner.repo_root / "cpp",
         needs=(CPP_CONFIGURE_STEP,),
     )

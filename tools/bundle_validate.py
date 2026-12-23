@@ -60,7 +60,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from tools._common import emit, find_executable
-from tools._resources import detect_cpus
+from tools._resources import cpp_build_jobs
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -335,8 +335,9 @@ def assert_consumer_ok(binding: str, stdout: str) -> None:
 
 
 def cpp_consumer_build_command(cmake: str, build: Path) -> list[str]:
-    """Build the C++ consumer, one compile per CPU the validator was given."""
-    return [cmake, "--build", str(build), "--parallel", str(detect_cpus()), "--target", "your_app"]
+    """Build the C++ consumer and the binding it links, several units at a time."""
+    jobs = str(cpp_build_jobs())
+    return [cmake, "--build", str(build), "--parallel", jobs, "--target", "your_app"]
 
 
 def run_cpp_consumer(work: Path, recipe: list[str], lib: Path, cfg: Config) -> None:

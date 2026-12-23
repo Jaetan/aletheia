@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, cast
 
 from tools._common import RelPath, run_streaming, short_sha
-from tools._resources import detect_cpus
+from tools._resources import cpp_build_jobs
 from tools.cpp_scratch import reap_dead_scratch_dirs, scratch_root
 from tools.mutation_cpp_census import bool_call_refusal, identifier_refusal
 from tools.mutation_cpp_config import leg_config, leg_config_path
@@ -263,12 +263,6 @@ def build_cpp_mutation_tree(cmake: str, paths: LegPaths) -> str | MutationReport
     return raw
 
 
-# Compiles in flight at once during a mutation build.  The plugin compile of
-# one unit held up to 492 MB of memory when measured, so eight is under 4 GB
-# on any host, and the CI runner has four cores; a build with no such count
-# compiled one unit at a time and took 8 minutes of a leg on the runner.
-CPP_BUILD_JOBS_CAP = 8
-
 # The test binary the tree is built for and the runner runs once per mutant:
 # the unit suite, with the integration and loader suites folded in by the
 # mutation build (cpp/CMakeLists.txt).
@@ -277,8 +271,8 @@ CPP_TEST_TARGET = "unit_tests"
 
 def cpp_build_command(cmake: str, build_dir: Path) -> list[str]:
     """Build the mutation tree's test binary, several units at a time."""
-    jobs = min(detect_cpus(), CPP_BUILD_JOBS_CAP)
-    return [cmake, "--build", str(build_dir), "--target", CPP_TEST_TARGET, "--parallel", str(jobs)]
+    jobs = str(cpp_build_jobs())
+    return [cmake, "--build", str(build_dir), "--target", CPP_TEST_TARGET, "--parallel", jobs]
 
 
 # The three reports Mull writes per leg, by suffix: Elements (what the union

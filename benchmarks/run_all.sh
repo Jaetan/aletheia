@@ -296,7 +296,8 @@ cd "$PROJECT_DIR"
 # tree that fails to build is a FAIL, because the toolchain is present.
 CPP_BIN="$CPP_BUILD_DIR/benchmark"
 if [[ -f "$CPP_CACHE" ]]; then
-    if CPP_BUILD_LOG="$(cmake --build "$CPP_BUILD_DIR" --target benchmark 2>&1)"; then
+    if CPP_BUILD_LOG="$(cmake --build "$CPP_BUILD_DIR" --target benchmark \
+        --parallel "$(($(nproc) < 8 ? $(nproc) : 8))" 2>&1)"; then
         CPP_ARGS=("$BENCH" --json)
         case $BENCH in
             throughput) CPP_ARGS+=(--frames "$FRAMES" --runs "$RUNS") ;;
