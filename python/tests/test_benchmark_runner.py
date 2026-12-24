@@ -414,10 +414,13 @@ def _ignored(path: Prose) -> bool:
 @pytest.mark.process(_GIT_ANSWERS)
 def test_the_runners_scratch_files_and_a_lanes_result_are_ignored_and_a_baseline_is_not() -> None:
     """The runner's scratch shapes and a result are ignored and untracked, a baseline neither."""
-    shapes = re.findall(
-        r'mktemp "\$RESULTS_DIR/(\.[a-z]+\.)\$\{lang\}\.XXXXXX"',
-        _RUNNER.read_text(encoding="utf-8"),
-    )
+    shapes = [
+        template[1]
+        for template in re.finditer(
+            r'mktemp "\$RESULTS_DIR/(\.[a-z]+\.)\$\{lang\}\.XXXXXX"',
+            _RUNNER.read_text(encoding="utf-8"),
+        )
+    ]
     assert shapes, "the runner's mktemp templates were not found"
     for name in (*(f"{shape}Go.abc123" for shape in shapes), f"go_{THROUGHPUT}.json"):
         assert _ignored(Prose(f"benchmarks/results/{name}")), name

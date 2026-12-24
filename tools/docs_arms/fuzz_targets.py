@@ -63,7 +63,7 @@ def _target_findings(
     if isinstance(source, Unread):
         return [source.finding]
     named = {span for span in _markdown.code_spans(documents[STANDARD]) if _NAMED.fullmatch(span)}
-    defined = set(_DEFINED.findall(source))
+    defined = {target[1] for target in _DEFINED.finditer(source)}
     if not named:
         out.append(Prose(f"{STANDARD}: names no backticked Fuzz target, so nothing was compared"))
     if not defined:

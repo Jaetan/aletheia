@@ -52,6 +52,7 @@ from tools._common import (
     run_capture,
 )
 from tools._cpp_trees import LINT_LANE, LINT_TREE, LOCALS_LANE
+from tools._documents import DocumentText, table, texts
 from tools._records import records_dir
 from tools._resources import cpu_budget
 from tools._run_ci_options import LaneName, parse_args
@@ -294,6 +295,10 @@ def test_every_tracked_python_file_is_read_by_all_three_linters(tmp_path: Path) 
     register_all_steps(runner, ["cabal", "run", "shake", "--"], runner.opts)
     steps = {step.name: step for step in runner.registered_steps}
     package = ["aletheia/", "tests/", "benchmarks/"]
+    # The type stubs hold no .py file, and the checker checks them only when the list names them.
+    assert [
+        linter for linter in ("basedpyright", "pylint") if "stubs/" not in steps[linter].cmd
+    ] == []
     _ruff_reads_the_shared_list(steps["ruff"], CommandWord("check"))
     _ruff_reads_the_shared_list(steps["ruff format"], CommandWord("format"))
     for linter in ("basedpyright", "pylint"):
@@ -331,7 +336,7 @@ def test_basedpyright_reads_no_run_record_and_excludes_no_path(tmp_path: Path) -
     assert not holding, f"basedpyright reads the records under {holding}"
     repo = Path(__file__).resolve().parents[2]
     config = tomllib.loads((repo / "python" / "pyproject.toml").read_text(encoding="utf-8"))
-    excluded = config["tool"]["basedpyright"].get("exclude")
+    excluded = table(config, "tool", "basedpyright").get(DocumentText("exclude"))
     assert excluded is None, f"basedpyright excludes {excluded}"
 
 
@@ -370,7 +375,7 @@ def test_ruff_names_every_package_under_python_first_party() -> None:
     """
     repo = Path(__file__).resolve().parents[2]
     config = tomllib.loads((repo / "ruff.toml").read_text(encoding="utf-8"))
-    named = set(config["lint"]["isort"]["known-first-party"])
+    named = set(texts(config, "lint", "isort", "known-first-party"))
     packages = {
         PurePosixPath(rel).parts[1]
         for rel in git_ls_files(repo, "python/*.py")
@@ -814,8 +819,9 @@ def test_lanes_beside_the_fast_tier_are_refused(tmp_path: Path) -> None:
 def _one_message_tree(root: Path, python_dir: Path) -> None:
     """Lay out every path the pylint step reads: 2100 clean statements, one missing docstring.
 
-    The package's three directories hold the statements, each entry of
-    ``ROOT_PYTHON`` a clean module of its own, and ``tools/`` the one message.
+    The package's three directories hold the statements, ``stubs/`` one type
+    stub, each entry of ``ROOT_PYTHON`` a clean module of its own, and
+    ``tools/`` the one message.
     """
     for package in ("aletheia", "tests", "benchmarks"):
         clean = "".join(f"{package.upper()}_{n} = {n}\n" for n in range(700))
@@ -823,6 +829,8 @@ def _one_message_tree(root: Path, python_dir: Path) -> None:
         _ = (python_dir / package / "constants.py").write_text(
             '"""Constants."""\n' + clean, encoding="utf-8"
         )
+    (python_dir / "stubs").mkdir()
+    _ = (python_dir / "stubs" / "clean.pyi").write_text('"""Clean."""\n', encoding="utf-8")
     for entry in ROOT_PYTHON:
         module = root / entry if entry.suffix == ".py" else root / entry / f"{entry.name}_clean.py"
         module.parent.mkdir(parents=True, exist_ok=True)

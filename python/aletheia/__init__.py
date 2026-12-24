@@ -78,8 +78,8 @@ from aletheia.checks import CheckResult
 # ``_``-prefixed modules so importing ``aletheia`` does not eagerly pull the
 # whole sub-package via ``client/__init__.py``.
 #
-# Cyclic-import note: ``client/_ffi.py`` lazily imports
-# ``from .. import _install_config`` (an install-time-generated module), which
+# Cyclic-import note: ``client/_ffi.py`` lazily imports the install-time-generated
+# module through ``importlib.import_module("aletheia._install_config")``, which
 # technically creates a cycle through this file. The cycle is benign because
 # the import is **deferred inside a function body** (see
 # ``client/_ffi.py:find_ffi_library``), so this file finishes executing before

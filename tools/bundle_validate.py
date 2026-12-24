@@ -57,7 +57,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple, NewType
 
 from tools._common import emit, find_executable
 from tools._resources import cpp_build_jobs
@@ -385,7 +385,7 @@ def read_go_module(bundle: Path) -> str:
     if not go_mod.is_file():
         message = f"go: the bundle carries no {go_mod.relative_to(bundle)}"
         raise BundleValidationError(message)
-    found = GO_MODULE_LINE.findall(go_mod.read_text())
+    found = [module[1] for module in GO_MODULE_LINE.finditer(go_mod.read_text())]
     if len(found) != 1:
         message = f"go: {go_mod.relative_to(bundle)} declares {len(found)} module paths, not one"
         raise BundleValidationError(message)
@@ -658,7 +658,28 @@ def self_test(cfg: Config) -> int:
 # ── CLI ─────────────────────────────────────────────────────────────────────
 
 
-def _parse_binding_list(parser: argparse.ArgumentParser, flag: str, raw: str) -> tuple[str, ...]:
+# Binding names separated by commas, and a shell the installer has a script for.
+BindingList = NewType("BindingList", str)
+type ShellName = Literal["bash", "fish"]
+
+
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    tarball: Path
+    bindings: BindingList
+    require: BindingList
+    shell: ShellName
+    dbc: Path
+    keep_work: bool
+    fixtures: Path
+    fetchcontent_cache: Path | None
+    self_test: bool
+
+
+def _parse_binding_list(
+    parser: argparse.ArgumentParser, flag: str, raw: BindingList
+) -> tuple[str, ...]:
     """Parse a comma-separated binding list, normalized to BINDINGS order."""
     names = [name for name in (part.strip() for part in raw.split(",")) if name]
     unknown = [name for name in names if name not in BINDINGS]
@@ -714,7 +735,7 @@ def parse_args(argv: list[str] | None = None) -> tuple[Config, bool]:
         action="store_true",
         help="corrupt copies of the bundle and assert each fails validation",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(argv, namespace=_Options())
     cfg = Config(
         tarball=args.tarball,
         bindings=_parse_binding_list(parser, "--bindings", args.bindings),
@@ -724,7 +745,7 @@ def parse_args(argv: list[str] | None = None) -> tuple[Config, bool]:
         keep_work=args.keep_work,
         fetchcontent_cache=args.fetchcontent_cache,
     )
-    return cfg, bool(args.self_test)
+    return cfg, args.self_test
 
 
 def main(argv: list[str] | None = None) -> int:

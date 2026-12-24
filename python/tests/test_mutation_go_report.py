@@ -98,9 +98,10 @@ def _mutant(status: GremlinsStatus, line: LineNumber) -> GoMutant:
     )
 
 
-# One mutant of each status, each on a line of its own.
+# Every status a mutant can have, and one mutant of each on a line of its own.
+_STATUSES: Final[tuple[GremlinsStatus, ...]] = get_args(GremlinsStatus)
 _ONE_OF_EACH: Final[GoMutants] = tuple(
-    _mutant(status, LineNumber(line)) for line, status in enumerate(get_args(GremlinsStatus), 1)
+    _mutant(status, LineNumber(line)) for line, status in enumerate(_STATUSES, 1)
 )
 
 

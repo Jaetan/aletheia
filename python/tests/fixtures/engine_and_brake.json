@@ -1,0 +1,86 @@
+{
+  "version": "",
+  "messages": [
+    {
+      "extended": false,
+      "id": 256,
+      "name": "EngineStatus",
+      "dlc": 8,
+      "sender": "ECU1",
+      "senders": [],
+      "signals": [
+        {
+          "name": "EngineSpeed",
+          "startBit": 0,
+          "length": 16,
+          "byteOrder": "little_endian",
+          "signed": false,
+          "factor": {
+            "numerator": 1,
+            "denominator": 4
+          },
+          "offset": 0,
+          "minimum": 0,
+          "maximum": 8000,
+          "unit": "rpm",
+          "receivers": [],
+          "valueDescriptions": [],
+          "presence": "always"
+        },
+        {
+          "name": "EngineTemp",
+          "startBit": 16,
+          "length": 8,
+          "byteOrder": "little_endian",
+          "signed": false,
+          "factor": 1,
+          "offset": -40,
+          "minimum": -40,
+          "maximum": 215,
+          "unit": "celsius",
+          "receivers": [],
+          "valueDescriptions": [],
+          "presence": "always"
+        }
+      ]
+    },
+    {
+      "extended": false,
+      "id": 512,
+      "name": "BrakeStatus",
+      "dlc": 8,
+      "sender": "ECU2",
+      "senders": [],
+      "signals": [
+        {
+          "name": "BrakePressure",
+          "startBit": 0,
+          "length": 16,
+          "byteOrder": "little_endian",
+          "signed": false,
+          "factor": {
+            "numerator": 1,
+            "denominator": 10
+          },
+          "offset": 0,
+          "minimum": 0,
+          "maximum": {
+            "numerator": 13107,
+            "denominator": 2
+          },
+          "unit": "bar",
+          "receivers": [],
+          "valueDescriptions": [],
+          "presence": "always"
+        }
+      ]
+    }
+  ],
+  "signalGroups": [],
+  "environmentVars": [],
+  "valueTables": [],
+  "nodes": [],
+  "comments": [],
+  "attributes": [],
+  "unresolvedValueDescs": []
+}

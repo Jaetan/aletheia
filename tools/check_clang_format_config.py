@@ -139,6 +139,12 @@ def check(cpp_dir: Path) -> ExitStatus:
     return ExitStatus(1 if refusals else 0)
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    cpp_dir: Path | None
+
+
 def main() -> ExitStatus:
     """Check the tree's C++ format configuration, or the one ``--cpp-dir`` names."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -147,8 +153,8 @@ def main() -> ExitStatus:
         type=Path,
         help="the directory whose .clang-format is held (default: the tree's cpp/)",
     )
-    args = parser.parse_args()
-    return check(Path(args.cpp_dir) if args.cpp_dir is not None else git_toplevel() / "cpp")
+    cpp_dir = parser.parse_args(namespace=_Options()).cpp_dir
+    return check(git_toplevel() / "cpp" if cpp_dir is None else cpp_dir)
 
 
 if __name__ == "__main__":

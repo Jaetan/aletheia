@@ -23,8 +23,10 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
 import pytest
@@ -57,6 +59,9 @@ from tools.mutation_witness import (
 
 from aletheia.common_types import ExitStatus, Prose
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 _MUTANT = MutantName("aletheia.client._streaming.xǁStreamingMixinǁ_enrich_violation__mutmut_9")
 # What the stand-in run prints, as pytest prints a usage error.
 _PRINTED = Prose("ERROR: not found: tests/test_x.py::test_y")
@@ -76,6 +81,24 @@ _FIRST_HIGH_HEAP = MapsText("100000000-100021000 rw-p 00000000 00:00 0  [heap]\n
 
 # A mutant as the stand-in listings give it: its file's data, its name, its exit.
 type _Listed = tuple[Prose, MutantName, ExitStatus | None]
+# A listing's answer: the mutants, and the files they are in.
+type _Answer = tuple[list[_Listed], Prose]
+type _Listing = Callable[..., _Answer]
+
+
+@dataclass
+class _Runner:
+    """mutmut's ``PytestRunner`` as far as ``main`` reads it: the method it wraps."""
+
+    run_tests: Callable[..., ExitStatus]
+
+
+@dataclass
+class _MutmutMain:
+    """mutmut's ``__main__`` as far as ``main`` reads it: the command line and the listing."""
+
+    cli: SimpleNamespace
+    collect_source_file_mutation_data: _Listing
 
 
 def _maps(directory: Path, *lines: MapsText) -> Path:
@@ -320,11 +343,11 @@ def test_main_installs_the_witness_and_hands_mutmut_the_rest(
 
     The wrapped runner reads the heap from this process's map, planted here.
     """
-    runner = SimpleNamespace(run_tests=_raising)
-    cli = Mock()
+    runner = _Runner(run_tests=_raising)
+    command_line = Mock()
     modules = {
         "mutmut.runners.harness": SimpleNamespace(PytestRunner=runner),
-        "mutmut.__main__": SimpleNamespace(cli=cli),
+        "mutmut.__main__": SimpleNamespace(cli=SimpleNamespace(main=command_line)),
     }
     monkeypatch.setattr(mutation_witness, "import_module", modules.__getitem__)
     monkeypatch.setattr(mutation_witness, "PROCESS_MAPS", _maps(tmp_path / "proc", _LOW_HEAP))
@@ -333,7 +356,7 @@ def test_main_installs_the_witness_and_hands_mutmut_the_rest(
     with pytest.raises(SystemExit) as stopped:
         mutation_witness.main([CommandWord(word) for word in argv])
     assert stopped.value.code == 0
-    cli.main.assert_called_once_with(args=["run", _MUTANT], prog_name="mutmut")
+    command_line.assert_called_once_with(args=["run", _MUTANT], prog_name="mutmut")
     assert witness_dir.is_dir()
     with pytest.raises(_RefusedError):
         _ = runner.run_tests(mutant_name=_MUTANT)
@@ -345,16 +368,16 @@ def test_main_refuses_a_runner_it_cannot_tell_a_mutant_by(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``main`` stops before mutmut runs when the imported runner names no ``mutant_name``."""
-    cli = Mock()
+    command_line = Mock()
     modules = {
-        "mutmut.runners.harness": SimpleNamespace(PytestRunner=SimpleNamespace(run_tests=_renamed)),
-        "mutmut.__main__": SimpleNamespace(cli=cli),
+        "mutmut.runners.harness": SimpleNamespace(PytestRunner=_Runner(run_tests=_renamed)),
+        "mutmut.__main__": SimpleNamespace(cli=SimpleNamespace(main=command_line)),
     }
     monkeypatch.setattr(mutation_witness, "import_module", modules.__getitem__)
     argv = ["--witness-dir", str(tmp_path / "python-witness"), "run"]
     with pytest.raises(TypeError, match="takes no mutant_name"):
         mutation_witness.main([CommandWord(word) for word in argv])
-    cli.main.assert_not_called()
+    command_line.assert_not_called()
 
 
 def test_a_deal_reads_k_of_n_and_refuses_anything_else() -> None:
@@ -414,18 +437,17 @@ def test_main_deals_mutmuts_listing_only_when_given_a_shard(
         (["--shard", "1/2"], dealt(_LISTED, Deal(ShardPlace(1), ShardCount(2)))),
         ([], _LISTED),
     ):
-        main_module = SimpleNamespace(cli=Mock(), collect_source_file_mutation_data=listing)
+        command_line = Mock()
+        main_module = _MutmutMain(SimpleNamespace(main=command_line), listing)
         modules = {
-            "mutmut.runners.harness": SimpleNamespace(
-                PytestRunner=SimpleNamespace(run_tests=_raising)
-            ),
+            "mutmut.runners.harness": SimpleNamespace(PytestRunner=_Runner(run_tests=_raising)),
             "mutmut.__main__": main_module,
         }
         monkeypatch.setattr(mutation_witness, "import_module", modules.__getitem__)
         words = ["--witness-dir", str(tmp_path / "python-witness"), *argv, "run"]
         with pytest.raises(SystemExit):
             mutation_witness.main([CommandWord(word) for word in words])
-        main_module.cli.main.assert_called_once_with(args=["run"], prog_name="mutmut")
+        command_line.assert_called_once_with(args=["run"], prog_name="mutmut")
         mutants, _ = main_module.collect_source_file_mutation_data(mutant_names=())
         assert mutants == wanted
 

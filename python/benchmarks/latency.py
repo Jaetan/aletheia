@@ -259,13 +259,21 @@ def _to_json_payload(name: str, stats: _LatencyStats) -> _JsonStatsRow:
     }
 
 
+class _Options(argparse.Namespace):
+    """The mode's flags."""
+
+    ops: OperationCount
+    warmup: OperationCount
+    json: bool
+
+
 def _run() -> None:
     """Parse args, run latency suites, emit summary."""
     parser = argparse.ArgumentParser(description="Latency benchmark")
     parser.add_argument("--ops", type=int, default=5000, help="Operations to measure")
     parser.add_argument("--warmup", type=int, default=500, help="Warmup operations")
     parser.add_argument("--json", action="store_true", help="Emit JSON to stdout")
-    args = parser.parse_args()
+    args = parser.parse_args(namespace=_Options())
 
     out = sys.stderr if args.json else sys.stdout
 
@@ -306,8 +314,8 @@ def _run() -> None:
 
     if args.json:
         parameters: LatencyParameters = {
-            "ops": OperationCount(args.ops),
-            "warmup": OperationCount(args.warmup),
+            "ops": args.ops,
+            "warmup": args.warmup,
         }
         emit_json_report("latency", parameters, [_to_json_payload(n, s) for n, s in all_stats])
 

@@ -41,6 +41,9 @@ MullDuration = NewType("MullDuration", str)
 # Seconds one run of the test binary took, as Mull reports it.
 RunSeconds = NewType("RunSeconds", float)
 
+# Milliseconds one mutant's run took, as Mull's SQLite report holds it.
+RunMilliseconds = NewType("RunMilliseconds", int)
+
 # Beside a leg's three Mull reports, the suite runs its mutants cost by file,
 # which the leg writes and the merge copies with the reports.
 CPP_LEG_RUNS_SUFFIX = ".runs.json"
@@ -85,9 +88,11 @@ def leg_runs(sqlite_path: Path, log: MullLog) -> FileRuns | Prose:
         return Prose("mull-runner-23 printed no baseline run, so the leg's mutants have no weight")
     runs: FileRuns = {}
     with contextlib.closing(sqlite3.connect(sqlite_path)) as conn:
-        for site, duration_ms in conn.execute("SELECT filename, duration FROM mutant"):
-            file = repo_relative(MullPath(str(site)))
-            _add(runs, file, SuiteRuns(int(duration_ms) / 1000 / baseline))
+        mutants: list[tuple[MullPath, RunMilliseconds]] = conn.execute(
+            "SELECT filename, duration FROM mutant"
+        ).fetchall()
+    for site, duration in mutants:
+        _add(runs, repo_relative(site), SuiteRuns(duration / 1000 / baseline))
     return dict(sorted(runs.items()))
 
 

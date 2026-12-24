@@ -27,6 +27,9 @@ if TYPE_CHECKING:
     from aletheia.types import DBCDefinition, DBCMessage, DBCSignal, DBCSignalMultiplexed
 
 
+# DBC text: the whole text of a DBC file, or a block of its statements.
+DBCText = NewType("DBCText", str)
+
 # A kernel reply's bytes, as a stand-in backend answers a command with them.
 KernelReply = NewType("KernelReply", bytes)
 

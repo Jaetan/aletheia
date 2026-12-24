@@ -10,11 +10,12 @@ placed.  So every argument of a call into the library is spelled as what
 crosses whole: ``None``; a pointer or scalar made where it crosses by
 ``ctypes`` (``ctypes.c_void_p``, ``byref``, ``cast``, ``pointer``, a ``c_``
 type) or by a module ``NewType`` of ``c_void_p``; a structure field every structure of the binding
-declares as a pointer; a parameter annotated as ``c_void_p`` or such a
-``NewType``; a list, a tuple, a starred list or a conditional of these; or a
-name every assignment of which in its function is one of these.  A call into
-the library is a call of an
-``aletheia_*`` attribute, or of a loop variable over a literal of them.  The
+declares as a pointer; a parameter annotated as ``c_void_p`` or as such a
+``NewType``, or as ``Reference`` (what ``byref`` makes) alone or with ``| None``;
+a list, a tuple, a starred list or a conditional of these; or a name every
+assignment of which in its function is one of these.  A call into the library
+is a call of an ``aletheia_*`` attribute, or of a loop variable over a literal
+of them, in a function's body or a lambda's.  The
 Python under ``python/``, ``benchmarks/``, ``examples/`` and ``tools/`` is
 read, vendored code and mutmut's copy left out.
 """
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import ast
 import ctypes
+import inspect
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple, NewType
@@ -101,7 +103,7 @@ def _pointer_fields() -> frozenset[Identifier]:
     """
     kinds: dict[Identifier, set[bool]] = {}
     for structure in _binding_structures():
-        for declared in vars(structure).values():
+        for declared in filter(inspect.isdatadescriptor, vars(structure).values()):
             if isinstance(declared, ctypes.CField):
                 field = Identifier(declared.name)
                 whole = not _takes(structure, field, 1) or _takes(structure, field, b"")
@@ -131,6 +133,21 @@ def _is_pointer_type(node: ast.expr | None, aliases: frozenset[Identifier]) -> b
     return isinstance(node, ast.Name) and (node.id == "c_void_p" or node.id in aliases)
 
 
+def _is_reference_type(node: ast.expr | None) -> bool:
+    """Answer whether an annotation names ``Reference``, alone or ``| None``.
+
+    ``Reference`` is what ``ctypes.byref`` makes.
+    """
+    if (
+        isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.BitOr)
+        and isinstance(node.right, ast.Constant)
+        and node.right.value is None
+    ):
+        node = node.left
+    return isinstance(node, ast.Name) and node.id == "Reference"
+
+
 class _Scope:
     """The names one function binds: its parameters, its assignments and its entry loops."""
 
@@ -142,7 +159,7 @@ class _Scope:
         self.parameters: dict[Identifier, ast.expr | None] = {}
         self.bound: dict[Identifier, list[ast.expr]] = {}
         self.entries: set[Identifier] = set()
-        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             arguments = scope.args
             for argument in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]:
                 self.parameters[Identifier(argument.arg)] = argument.annotation
@@ -203,7 +220,8 @@ class _Scope:
     ) -> bool:
         """Answer whether a name is a pointer-typed parameter or bound only to what crosses."""
         if name in self.parameters:
-            return _is_pointer_type(self.parameters[name], self.aliases)
+            annotation = self.parameters[name]
+            return _is_pointer_type(annotation, self.aliases) or _is_reference_type(annotation)
         if name in self.bound:
             return all(self.crosses_whole(value, fields, depth) for value in self.bound[name])
         return self.outer is not None and self.outer.name_crosses_whole(name, fields, depth)
@@ -266,7 +284,7 @@ def scan(source: SourceText, fields: frozenset[Identifier]) -> Scan:
     def visit(scope: ast.AST, outer: _Scope | None) -> None:
         names = _Scope(scope, outer, aliases)
         for node in _own_nodes(scope):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
                 visit(node, names)
             elif isinstance(node, ast.Call) and names.calls_entry(node):
                 calls.append(node)
@@ -338,6 +356,16 @@ def test_the_binding_declares_its_structures_and_their_pointer_fields() -> None:
         ("def f(lib, size):\n    lib.aletheia_take(size=size)\n", "size"),
         ('def f(lib, p):\n    lib.aletheia_free_str(cast("int", p))\n', "cast('int', p)"),
         ("def f(lib, p):\n    lib.aletheia_free_str(c_long(p))\n", "c_long(p)"),
+        ("g = lambda lib, raw: lib.aletheia_free_str(raw)\n", "raw"),
+        ("def f(lib):\n    return lambda raw: lib.aletheia_free_str(raw)\n", "raw"),
+        (
+            (
+                "def f(lib, raw: ctypes.c_void_p):\n"
+                "    return lambda raw: lib.aletheia_free_str(raw)\n"
+            ),
+            "raw",
+        ),
+        ("def f(lib, text: Reference | int):\n    lib.aletheia_process(None, text)\n", "text"),
     ],
 )
 def test_an_argument_that_may_cross_as_an_integer_is_refused(
@@ -383,6 +411,9 @@ def test_an_argument_that_may_cross_as_an_integer_is_refused(
             "    lib.aletheia_run(*args)\n"
         ),
         "def f(lib, n):\n    lib.aletheia_take(ctypes.c_uint32(n))\n",
+        "def f(lib, text: Reference):\n    lib.aletheia_process(None, text)\n",
+        "def f(lib, text: Reference | None):\n    lib.aletheia_process(None, text)\n",
+        "g = lambda lib: lib.aletheia_process(None, None)\n",
         "def f(other, pointer):\n    other.free(pointer)\n",
     ],
 )

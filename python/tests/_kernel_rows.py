@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Literal, NewType, TypedDict, cast
 
 from aletheia import FFIBackend
 from aletheia.client._ffi import KernelResponse, parse_json_object
+from aletheia.client._refusal import read_error_code
 
 if TYPE_CHECKING:
     from aletheia.codes import ErrorCode
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
 Command = NewType("Command", bytes)
 # The kernel's message, as the reply carries it.
 KernelMessage = NewType("KernelMessage", str)
+# A refusal's whole reply, as the forwarding stand-in logs it.
+Envelope = NewType("Envelope", str)
 # The part of the input a refusal names.
 FieldName = NewType("FieldName", str)
 # A Unicode code point.
@@ -64,6 +67,11 @@ def kernel_reply(command: Command, *, after: Command | None = None) -> Response:
         return cast("Response", parse_json_object(KernelResponse(backend.process(state, command))))
     finally:
         backend.close(state)
+
+
+def refused_code(envelope: Envelope) -> ErrorCode:
+    """Read the code of the refusal the forwarding stand-in logged as ``envelope``."""
+    return read_error_code(parse_json_object(KernelResponse(envelope.encode())))
 
 
 def refusal(code: ErrorCode, message: KernelMessage, located: Located) -> Response:

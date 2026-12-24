@@ -38,7 +38,7 @@ from aletheia.checks import CheckResult, signal
 from aletheia.dbc import dbc_to_json
 from aletheia.testing import run_checks
 from aletheia.types import DBCDefinition, DLCCode
-from benchmarks._common import run_mode
+from benchmarks._common import FrameCount, RunCount, run_mode
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -317,12 +317,19 @@ def _run_cli_layer(
     return results, paths
 
 
+class _Options(argparse.Namespace):
+    """The mode's flags."""
+
+    frames: FrameCount
+    runs: RunCount
+
+
 def _run() -> None:
     """Parse args, run client + CLI violation benchmark layers."""
     parser = argparse.ArgumentParser(description="Violation enrichment benchmark")
     parser.add_argument("--frames", type=int, default=10000, help="Frames per run")
     parser.add_argument("--runs", type=int, default=5, help="Number of runs")
-    args = parser.parse_args()
+    args = parser.parse_args(namespace=_Options())
 
     print("=" * 70)
     print("Aletheia Violation Enrichment Benchmark")

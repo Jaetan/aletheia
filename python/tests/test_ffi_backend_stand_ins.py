@@ -15,12 +15,11 @@ stand-ins are the ones ``cabal run shake -- build`` makes beside the library.
 
 from __future__ import annotations
 
-import ctypes
 from fractions import Fraction
 from typing import TYPE_CHECKING, NamedTuple, NewType
 
 import pytest
-from _stand_in import StandInName, keeping, stand_in_kernel
+from _stand_in import Count, StandInName, keeping, recording_kernel, stand_in_kernel
 
 from aletheia import AletheiaError, FFIBackend, FFIError, ProtocolError
 from aletheia.client._ffi import take_error_envelope
@@ -40,9 +39,6 @@ Quote = NewType("Quote", str)
 
 # The error envelope a string entry answers, as its bytes.
 Envelope = NewType("Envelope", bytes)
-
-# A count the recording stand-in keeps.
-Count = NewType("Count", int)
 
 # Every frame below carries this timestamp and identifier, 0x123, and a DLC-8 payload.
 _TIMESTAMP = 1000
@@ -69,11 +65,6 @@ def _recording() -> FFIBackend:
     return FFIBackend(lib_path=stand_in_kernel(_RECORDING))
 
 
-def _kept() -> ctypes.CDLL:
-    """Open the recording stand-in again, the backend's own mapping, to read what it kept."""
-    return ctypes.CDLL(str(stand_in_kernel(_RECORDING)))
-
-
 def test_a_null_session_is_an_ffi_error() -> None:
     """A session the library answers as null is refused as an ``FFIError`` with no code."""
     backend = FFIBackend(lib_path=stand_in_kernel(_NULL))
@@ -87,9 +78,7 @@ def test_a_close_hands_the_library_the_state_its_open_answered() -> None:
     backend = _recording()
     state = backend.init()
     backend.close(state)
-    last_closed = _kept().aletheia_test_last_closed
-    last_closed.restype = ctypes.c_void_p
-    assert last_closed() == state
+    assert recording_kernel().aletheia_test_last_closed() == state
 
 
 class _DataFrame(NamedTuple):
@@ -225,12 +214,12 @@ def test_a_binary_extraction_answers_its_buffer_and_releases_it() -> None:
     """
     backend = _recording()
     state = backend.init()
-    released = _kept().aletheia_test_buffer_free_count
-    before = Count(released())
+    released = recording_kernel().aletheia_test_buffer_free_count
+    before = released()
     answered = backend.extract_signals_bin(
         state, can_id=_CAN_ID, extended=True, dlc=_DLC, data=_PAYLOAD
     )
-    assert (answered, Count(released())) == (
+    assert (answered, released()) == (
         b"extract_signals_bin id=291 extended=1 dlc=8 len=8",
         Count(before + 1),
     )
@@ -369,7 +358,7 @@ def test_a_string_entry_releases_the_string_it_answered() -> None:
     """
     backend = _recording()
     state = backend.init()
-    released = _kept().aletheia_test_free_count
-    before = Count(released())
+    released = recording_kernel().aletheia_test_free_count
+    before = released()
     answered = backend.start_stream_binary(state)
-    assert (answered, Count(released())) == (_refused(Quote("start_stream")), Count(before + 1))
+    assert (answered, released()) == (_refused(Quote("start_stream")), Count(before + 1))

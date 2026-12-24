@@ -240,7 +240,7 @@ def missed_standard(answer: Answer) -> Prose | None:
     if answer.status != 0:
         return Prose(f"the compiler refused to print its macros ({refusal(answer)})")
     macros = {
-        MacroName(name): MacroValue(value or "") for name, value in _DEFINE.findall(answer.output)
+        MacroName(macro[1]): MacroValue(macro[2] or "") for macro in _DEFINE.finditer(answer.output)
     }
     missed: list[Prose] = []
     if macros.get(CPLUSPLUS) != CPLUSPLUS_23:

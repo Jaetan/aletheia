@@ -99,7 +99,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, NewType
+from typing import TYPE_CHECKING, NewType, cast
 
 from tools._common import emit
 from tools._progress import reporting
@@ -143,6 +143,8 @@ AgdaBoundKind = NewType("AgdaBoundKind", str)
 # How a C++ limit spells a type's maximum, and that maximum.
 CppMaximumSpelling = NewType("CppMaximumSpelling", str)
 TypeMaximum = NewType("TypeMaximum", int)
+# What a limit's arithmetic expression comes to.
+LimitValue = NewType("LimitValue", float)
 
 # The per-field limits the kernel decides when it reads a DBC or a property and
 # proves of every reply; the bindings print its refusal and mirror none of them.
@@ -328,7 +330,7 @@ _BIN_OPS: dict[type[ast.operator], Callable[[float, float], float]] = {
     ast.Div: lambda a, b: a / b,
     ast.FloorDiv: lambda a, b: a // b,
     ast.Mod: lambda a, b: a % b,
-    ast.Pow: lambda a, b: a**b,
+    ast.Pow: lambda a, b: cast("LimitValue", a**b),
 }
 
 # Whitelisted unary operators: concrete ``ast`` node type → numeric impl.

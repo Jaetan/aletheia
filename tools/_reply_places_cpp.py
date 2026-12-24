@@ -615,7 +615,7 @@ def _table_entries(spec: _CppMemberTable, package: _Package) -> _TableEntries | 
             f"{where}: {unit.line_code(table.line)!r} opens no constexpr std::to_array table"
         )
     entries: list[tuple[ReplyWord, CppNode]] = []
-    for number in map(CppLine, range(table.line + 1, listed.last + 1)):
+    for number in (CppLine(line) for line in range(table.line + 1, listed.last + 1)):
         texts = [token.text for token in unit.tokens_on(number)]
         if not texts or (number == listed.last and texts == _TABLE_CLOSE):
             continue

@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, NamedTuple, NewType, TypedDict, cast
 
 from aletheia import AletheiaClient
 from aletheia.client._backend import FFIBackend
-from aletheia.client._ffi import AletheiaFrame, KernelString, free_kernel_string
+from aletheia.client._ffi import AletheiaFrame, free_kernel_string
 from aletheia.client._helpers.json_codec import (
     parse_absent_list,
     parse_errors_list,
@@ -38,6 +38,7 @@ from aletheia.dbc import dbc_to_json
 from aletheia.types import DLCCode, JSONValue
 
 if TYPE_CHECKING:
+    from aletheia.client._entries import AletheiaLibrary
     from aletheia.types import DBCDefinition
 
 # --- White-box access note ----------------------------------------------------
@@ -101,7 +102,7 @@ WARMUP = 500
 
 
 def _measure_extraction(
-    lib: ctypes.CDLL,
+    lib: AletheiaLibrary,
     state: int,
     case: _FrameCase,
 ) -> tuple[_PhaseTimings, _ExtractStats]:
@@ -129,7 +130,7 @@ def _measure_extraction(
         t[1] += now - prev
         prev = now
         # C1: cast + UTF-8 decode
-        result_str = cast("bytes", ctypes.cast(result_ptr, ctypes.c_char_p).value).decode("utf-8")
+        result_str = cast("bytes", ctypes.c_char_p(result_ptr).value).decode("utf-8")
         now = time.perf_counter_ns()
         t[2] += now - prev
         prev = now
@@ -139,7 +140,7 @@ def _measure_extraction(
         t[3] += now - prev
         prev = now
         # D: free the FFI buffer + build Python result objects
-        free_kernel_string(lib, KernelString(result_ptr))
+        free_kernel_string(lib, result_ptr)
         stats = _ExtractStats(
             len(result_str),
             len(parse_values_list(response.get("values", []))),
@@ -202,14 +203,14 @@ def profile_ffi_roundtrip(client: AletheiaClient) -> None:
     lib = backend._lib  # pyright: ignore[reportPrivateUsage]  # pylint: disable=W0212
 
     for _ in range(WARMUP):
-        free_kernel_string(lib, KernelString(lib.aletheia_format_dbc(ctypes.c_void_p(state))))
+        free_kernel_string(lib, lib.aletheia_format_dbc(ctypes.c_void_p(state)))
 
     t_total = 0
     for _ in range(ITERATIONS):
         a0 = time.perf_counter_ns()
         ptr = lib.aletheia_format_dbc(ctypes.c_void_p(state))
         a1 = time.perf_counter_ns()
-        free_kernel_string(lib, KernelString(ptr))
+        free_kernel_string(lib, ptr)
         t_total += a1 - a0
 
     print(f"\n{'=' * 60}")

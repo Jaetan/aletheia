@@ -325,16 +325,16 @@ class TestLimitsConstants:
 
     def test_every_limit_is_a_positive_int(self) -> None:
         """Each ``MAX_*`` constant is typed ``Limit``, a positive int, and holds one."""
-        assert get_args(limits.Limit.__value__) == get_args(PositiveInt) == (int, Gt(0))
+        assert cast("type[PositiveInt]", limits.Limit.__value__) is PositiveInt
+        assert get_args(PositiveInt) == (int, Gt(0))
         annotations = inspect.get_annotations(limits)
         names = [name for name in vars(limits) if name.startswith("MAX_")]
         assert names
+        kinds = dict(zip(vars(limits), map(type, vars(limits).values()), strict=True))
         for name in names:
-            value = getattr(limits, name)
             assert get_args(annotations[name]) == (limits.Limit,), name
-            assert isinstance(value, int), name
-            assert not isinstance(value, bool), name
-            assert value > 0, name
+            assert kinds[name] is int, name
+            assert vars(limits)[name] > 0, name
 
 
 class TestInputBoundEnforcedAtFFIEntry:

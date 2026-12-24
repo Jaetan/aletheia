@@ -87,7 +87,7 @@ import tomllib
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple, NewType, TypedDict, cast
 
-from tools._common import RelPath, emit, git_ls_files, git_toplevel
+from tools._common import BindingName, RelPath, emit, git_ls_files, git_toplevel
 from tools._determinism_dismissals import DISMISSED, Dismissal
 from tools._determinism_reading import (
     BlankedCode,
@@ -111,7 +111,6 @@ from tools._determinism_syntax import (
     RUST,
     TIMED_PROPERTY,
     UNSEEDED_PROPERTY,
-    BindingName,
     NetWord,
     SiteCount,
     SourceText,
@@ -792,19 +791,21 @@ def net_report(
     return CLEAN
 
 
-class _Arguments(NamedTuple):
+class _Arguments(argparse.Namespace):
     """The command line: one file and the path it stands for, or a path to classify."""
 
     file: Path | None
-    rel: RelPath | None
-    classify: list[RelPath]
+    rel: PurePosixPath | None
+    classify: list[PurePosixPath]
 
 
 def _parsed() -> _Arguments:
     """Read the command line."""
     parser = argparse.ArgumentParser(description="Hold the tests' time and threads to the record.")
     _ = parser.add_argument("--file", type=Path, help="read this file in place of the tree")
-    _ = parser.add_argument("--as", dest="rel", help="the repository path --file stands for")
+    _ = parser.add_argument(
+        "--as", dest="rel", type=PurePosixPath, help="the repository path --file stands for"
+    )
     _ = parser.add_argument(
         "--is-test",
         dest="classify",
@@ -813,14 +814,7 @@ def _parsed() -> _Arguments:
         default=[],
         help="print the paths that are tests",
     )
-    arguments = parser.parse_args()
-    # argparse hands the values over untyped; each is narrowed where it is read.
-    rel = arguments.rel
-    return _Arguments(
-        cast("Path | None", arguments.file),
-        RelPath(PurePosixPath(rel).as_posix()) if isinstance(rel, str) else None,
-        [RelPath(each.as_posix()) for each in cast("list[PurePosixPath]", arguments.classify)],
-    )
+    return parser.parse_args(namespace=_Arguments())
 
 
 # A value cargo's ``[env]`` table sets, and the parts of its configuration read here.
@@ -865,7 +859,7 @@ def main() -> ExitStatus:
     arguments = _parsed()
     repo = git_toplevel()
     if arguments.classify:
-        named = which_are_tests(repo, arguments.classify)
+        named = which_are_tests(repo, [RelPath(each.as_posix()) for each in arguments.classify])
         for rel in named:
             emit(rel)
         return CLEAN if named else OUT_OF_STEP
@@ -877,14 +871,15 @@ def main() -> ExitStatus:
         emit(recorded)
         return UNREADABLE
     if arguments.file is not None and arguments.rel is not None:
+        rel = RelPath(arguments.rel.as_posix())
         try:
             text = SourceText(arguments.file.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError) as exc:
             emit(f"{arguments.file}: cannot be read: {exc}")
             return UNREADABLE
-        scan = scan_of(repo, arguments.rel, text)
+        scan = scan_of(repo, rel, text)
         return max(
-            report(scan.rows, recorded, file=arguments.rel),
+            report(scan.rows, recorded, file=rel),
             net_report(scan.sites, DISMISSED, whole=False),
         )
     return tree_report(repo, recorded)

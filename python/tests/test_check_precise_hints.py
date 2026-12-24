@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pytest
 
 from tools import check_precise_hints
-from tools._common import RelPath
+from tools._common import CommandWord, RelPath
 from tools._ratchet import CanonicalText, RatchetRows, RowKey
 from tools.check_precise_hints import (
     CLEAN,
@@ -294,10 +294,12 @@ class _GateRun(NamedTuple):
     output: Prose
 
 
-def _gate_over(root: Path, record: Path | None, monkeypatch: pytest.MonkeyPatch) -> _GateRun:
+def _gate_over(
+    root: Path, record: Path | None, monkeypatch: pytest.MonkeyPatch, *edited: CommandWord
+) -> _GateRun:
     """Run the gate's command line over another tree, with its record where one is given."""
     held = ["--root", str(root)] + (["--record", str(record)] if record is not None else [])
-    monkeypatch.setattr(sys, "argv", ["check_precise_hints", *held])
+    monkeypatch.setattr(sys, "argv", ["check_precise_hints", *held, *edited])
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
         status = check_precise_hints.main()
@@ -331,3 +333,29 @@ def test_a_tree_without_its_record_is_refused_before_it_is_read(
 ) -> None:
     """--root and --record come together; one alone is an error, never the repository's record."""
     assert _gate_over(tmp_path, None, monkeypatch).status == UNREADABLE
+
+
+def test_a_file_under_edit_is_read_in_place_of_the_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--file is judged under the path --as gives it, and is refused without one."""
+
+    def tracked(root: Path) -> list[RelPath]:
+        pytest.fail(f"the tree under {root} was read")
+
+    monkeypatch.setattr(check_precise_hints, "git_ls_files", tracked)
+    record = tmp_path / "RECORD.yaml"
+    _ = record.write_text(
+        'hints:\n  - file: kit/a.py\n    text: "str"\n    count: 1\n', encoding="utf-8"
+    )
+    edited = tmp_path / "edited.py"
+    _ = edited.write_text("def f(a: str) -> None: ...\n", encoding="utf-8")
+    words = (CommandWord("--file"), CommandWord(str(edited)), CommandWord("--as"))
+    held = _gate_over(tmp_path, record, monkeypatch, *words, CommandWord("./kit/a.py"))
+    assert held.status == CLEAN
+    other = _gate_over(tmp_path, record, monkeypatch, *words, CommandWord("kit/b.py"))
+    assert other.status == OUT_OF_STEP
+    assert "file: kit/b.py" in other.output
+    assert _gate_over(tmp_path, record, monkeypatch, *words[:2]) == _GateRun(
+        UNREADABLE, Prose("--file needs --as, the repository path it stands for\n")
+    )

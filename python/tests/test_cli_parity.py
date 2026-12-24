@@ -429,7 +429,11 @@ def fixture_go_cli(tmp_path_factory: pytest.TempPathFactory) -> list[str]:
 @pytest.fixture(params=_CLI_NAMES, name="cli")
 def fixture_cli(request: pytest.FixtureRequest) -> CliUnderTest:
     """One CLI lane per param: python / go / cpp."""
-    name = _cli_name(request.param, Prose("the cli fixture's param"))
+    match request:
+        case pytest.FixtureRequest(param=str() as param):
+            name = _cli_name(param, Prose("the cli fixture's param"))
+        case _:
+            pytest.fail(f"the cli fixture's param is no name: {request!r}")
     if name == "python":
         return CliUnderTest(name, [sys.executable, "-m", "aletheia"])
     if name == "go":

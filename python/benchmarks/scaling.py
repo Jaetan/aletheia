@@ -726,6 +726,14 @@ def benchmark_json_literal_length_scaling(
     return _scan_literal_lengths(_literal_dbc_command, runs=runs, quick=quick, out=out)
 
 
+class _Options(argparse.Namespace):
+    """The mode's flags."""
+
+    quick: bool
+    runs: RunCount
+    json: bool
+
+
 def _run() -> None:
     """Parse args, run all scaling sweeps, emit summary."""
     parser = argparse.ArgumentParser(description="Scaling benchmark")
@@ -737,7 +745,7 @@ def _run() -> None:
         help="Passes per sweep point: streaming averaged, DBC loads minimum",
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON to stdout")
-    args = parser.parse_args()
+    args = parser.parse_args(namespace=_Options())
 
     out = sys.stderr if args.json else sys.stdout
 
@@ -769,14 +777,12 @@ def _run() -> None:
         "property_complexity": benchmark_property_complexity_scaling(
             dbc, quick=args.quick, runs=args.runs, file=out
         ),
-        "dbc_size": benchmark_dbc_size_scaling(
-            quick=args.quick, runs=RunCount(args.runs), file=out
-        ),
+        "dbc_size": benchmark_dbc_size_scaling(quick=args.quick, runs=args.runs, file=out),
         "text_literal_length": benchmark_text_literal_length_scaling(
-            quick=args.quick, runs=RunCount(args.runs), file=out
+            quick=args.quick, runs=args.runs, file=out
         ),
         "json_literal_length": benchmark_json_literal_length_scaling(
-            quick=args.quick, runs=RunCount(args.runs), file=out
+            quick=args.quick, runs=args.runs, file=out
         ),
     }
 
@@ -785,7 +791,7 @@ def _run() -> None:
     print("=" * 70, file=out)
 
     if args.json:
-        parameters: ScalingParameters = {"runs": RunCount(args.runs), "quick": args.quick}
+        parameters: ScalingParameters = {"runs": args.runs, "quick": args.quick}
         emit_json_report("scaling", parameters, results)
 
 

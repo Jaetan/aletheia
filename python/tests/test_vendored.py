@@ -24,6 +24,7 @@ import pytest
 
 from tools import check_spdx_headers
 from tools._common import RelPath
+from tools._documents import texts
 from tools._toolchain_pins import UPSTREAM_CHECK_FILE, llvm_upstream
 from tools._vendored import (
     RECORD,
@@ -92,9 +93,9 @@ def test_ruff_leaves_the_vendored_files_unread_and_basedpyright_reports_nothing_
     """Both linters read ``tools`` whole; ruff skips the vendor directory, basedpyright mutes it."""
     vendor = PurePosixPath(VENDOR).as_posix()
     ruff = tomllib.loads((_REPO / "ruff.toml").read_text(encoding="utf-8"))
-    assert vendor in ruff["extend-exclude"]
+    assert vendor in texts(ruff, "extend-exclude")
     pyproject = tomllib.loads((_REPO / "python" / "pyproject.toml").read_text(encoding="utf-8"))
-    assert f"../{vendor}" in pyproject["tool"]["basedpyright"]["ignore"]
+    assert f"../{vendor}" in texts(pyproject, "tool", "basedpyright", "ignore")
 
 
 # A vendored directory of a scratch tree: its record, a file it names and one it does not.

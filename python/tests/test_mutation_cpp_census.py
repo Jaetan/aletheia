@@ -29,6 +29,7 @@ from tools.mutation_cpp_elements import (
     LineNumber,
     MullPath,
     MutantId,
+    MutantStatus,
     MutatorName,
 )
 from tools.mutation_cpp_pointer_calls import POINTER_CALL_MUTATOR
@@ -89,6 +90,7 @@ def _files(mutants: Sequence[_Mutant]) -> ElementsFiles:
             {
                 "id": mutant.ident or _ident(mutant, path, _Ordinal(ordinal)),
                 "mutatorName": mutant.mutator,
+                "status": MutantStatus("Killed"),
                 "location": {"start": {"line": mutant.line, "column": mutant.column}},
             }
         )

@@ -33,14 +33,18 @@ import struct
 from dataclasses import dataclass
 from enum import IntEnum
 from fractions import Fraction
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NewType
 
 from aletheia.client._types import ProtocolError, SignalExtractionResult
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
+    from aletheia.client._ffi import SignByte, Word
     from aletheia.types import DLCCode
+
+# A signal's place in its message's list of signals.
+SignalIndex = NewType("SignalIndex", int)
 
 # The binary extraction response opens with three ``u16`` counts
 # (values / errors / absent) plus the ``u32`` reasons-blob byte length;
@@ -141,9 +145,12 @@ def _parse_values_segment(
     """
     end = off + count * _VALUE_ENTRY_BYTES
     values: dict[str, Fraction] = {}
-    for idx, negative, num_lo, num_hi, den_lo, den_hi in _VALUE_ENTRY.iter_unpack(buf[off:end]):
+    entries: Iterator[tuple[SignalIndex, SignByte, Word, Word, Word, Word]] = (
+        _VALUE_ENTRY.iter_unpack(buf[off:end])
+    )
+    for idx, negative, num_lo, num_hi, den_lo, den_hi in entries:
         numerator = num_lo | num_hi << _WORD_BITS
-        values[names[int(idx)]] = Fraction(
+        values[names[idx]] = Fraction(
             -numerator if negative else numerator, den_lo | den_hi << _WORD_BITS
         )
     return values, end

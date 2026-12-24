@@ -11,7 +11,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple, NewType
 
 import pytest
-from _dbc_helpers import KernelReply, dbc
+from _dbc_helpers import DBCText, KernelReply, dbc
 from _repo_root import REPO_ROOT
 
 from aletheia import AletheiaClient, AletheiaError, FFIBackend, MockBackend, ProtocolError, Signal
@@ -62,8 +62,6 @@ ReplyKey = NewType("ReplyKey", str)
 # The position of an entry in a reply array, counted from 0.
 EntryIndex = NewType("EntryIndex", int)
 
-# A DBC file's text.
-DBCText = NewType("DBCText", str)
 
 # A row's table in the reply proof.
 AgdaTable = NewType("AgdaTable", str)

@@ -25,16 +25,17 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, TypedDict, cast
 
+from tools._documents import DocumentShapeError, integer, table
 from tools.mutation_go import Binding, ShortSha
 from tools.mutation_report import ArtifactName, one_file
 from tools.mutation_witness import MutantName
 
-from aletheia.common_types import Prose
+from aletheia.common_types import ExitStatus, Prose
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from aletheia.common_types import ExitStatus
+    from tools._documents import Value
 
 # Shards the Python sweep is dealt into.  Two, because two already put the
 # lane below the other lanes' wall clock, and each further shard pays the
@@ -119,14 +120,24 @@ def dealt(census: Sequence[MutantName], number: ShardNumber) -> tuple[MutantName
     return tuple(sorted(census)[number - 1 :: PYTHON_SHARDS])
 
 
+def read_meta(document: Value) -> dict[MutantName, ExitStatus | None]:
+    """Return each mutant's exit in one parsed ``.meta`` file, None where no test judged it."""
+    key = "exit_code_by_key"
+    return {
+        MutantName(name): None if code is None else ExitStatus(integer(document, key, name))
+        for name, code in table(document, key).items()
+    }
+
+
 def read_exits(mutants: Path) -> dict[MutantName, ExitStatus | None]:
     """Read every mutant's exit from mutmut's ``.meta`` files under ``mutants``."""
     exits: dict[MutantName, ExitStatus | None] = {}
     for meta in sorted(mutants.rglob("*.meta")):
-        exits |= cast(
-            "dict[MutantName, ExitStatus | None]",
-            json.loads(meta.read_text(encoding="utf-8"))["exit_code_by_key"],
-        )
+        try:
+            exits |= read_meta(json.loads(meta.read_text(encoding="utf-8")))
+        except DocumentShapeError as refused:
+            msg = f"{meta}: {refused}"
+            raise DocumentShapeError(msg) from refused
     return exits
 
 

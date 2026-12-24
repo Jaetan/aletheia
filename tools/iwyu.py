@@ -38,7 +38,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import NamedTuple, cast
+from typing import NamedTuple
 
 from tools._agda_opens import find_opens
 from tools._common import (
@@ -328,6 +328,18 @@ def _self_test() -> int:
 # ─── CLI ───────────────────────────────────────────────────────────────────────
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    check: bool
+    apply: bool
+    self_test: bool
+    wait_lock: bool
+    all: bool
+    diff: bool
+    paths: list[RelPath]
+
+
 def main() -> int:
     """Dispatch on the mode flag (`--check` / `--apply` / `--self-test`).
 
@@ -349,28 +361,26 @@ def main() -> int:
     _ = scope.add_argument("--all", action="store_true", help="scope the whole tree")
     _ = scope.add_argument("--diff", action="store_true", help="scope the files changed vs main")
     _ = parser.add_argument("paths", nargs="*", metavar="FILE.agda", help="scope these, under src/")
-    args = parser.parse_args()
-    if cast("bool", args.self_test):
+    args = parser.parse_args(namespace=_Options())
+    if args.self_test:
         return _self_test()
-    whole_tree, diff = cast("bool", args.all), cast("bool", args.diff)
-    paths = cast("list[RelPath]", args.paths)
+    whole_tree, diff, paths = args.all, args.diff, args.paths
     if not (whole_tree or diff or paths):
         parser.error("no scope: give --all, --diff or FILE.agda ...")
     if paths and (whole_tree or diff):
         parser.error("FILE.agda ... is a scope of its own: drop --all or --diff")
-    check, apply = cast("bool", args.check), cast("bool", args.apply)
 
     def action(agda: WarmAgda, files: list[RelPath]) -> int:
         dead = analyze_dead_imports(files)
         wild = analyze_wildcards(files)
         findings = _report(dead, wild)
-        if apply:
+        if args.apply:
             emit(f"=== applied {_apply(agda, wild.findings)} file(s) ===")
             return 0
-        return 1 if (check and findings) else 0
+        return 1 if (args.check and findings) else 0
 
     files = select_files(whole_tree=whole_tree, diff=diff, paths=paths)
-    return run_warm_gate(files, action, wait_lock=cast("bool", args.wait_lock))
+    return run_warm_gate(files, action, wait_lock=args.wait_lock)
 
 
 if __name__ == "__main__":

@@ -32,13 +32,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Self, TypedDict, cast
 
-from tools._common import agda_tree_lock, emit, find_executable, git_toplevel, run_capture
+from tools._common import (
+    OutputLine,
+    agda_tree_lock,
+    emit,
+    find_executable,
+    git_toplevel,
+    lines_of,
+    run_capture,
+)
 from tools._progress import reported
 
 from aletheia.common_types import ExitStatus, Prose
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Iterable
     from io import BufferedRandom
 
 
@@ -331,6 +339,13 @@ def read_load(
             return state
 
 
+def drain(output: Iterable[OutputLine] | None, put: Callable[[OutputLine | None], None]) -> None:
+    """Put each line of ``output`` as it arrives, then None, which says that it ended."""
+    for line in lines_of(output):
+        put(line)
+    put(None)
+
+
 class WarmAgda:
     """One long-lived `agda --interaction-json` process driven over pipes.
 
@@ -346,24 +361,13 @@ class WarmAgda:
         self._files = ExitStack()
         self._stderr = self._files.enter_context(_error_file())
         self.proc: subprocess.Popen[str] = _spawn_agda(self._stderr)
-        self._lines: queue.Queue[str | None] = queue.Queue()
-        self._reader = threading.Thread(target=self._read_loop, daemon=True)
+        self._lines: queue.Queue[OutputLine | None] = queue.Queue()
+        self._reader = threading.Thread(
+            target=drain, args=(self.proc.stdout, self._lines.put), daemon=True
+        )
         self._reader.start()
 
-    def _read_loop(self) -> None:
-        """Drain agda's stdout into the line queue; enqueue None as the EOF sentinel.
-
-        Uses `iter(readline, "")` (not `for line in stream`, which read-ahead
-        buffers and would stall interactive line delivery) so each response line
-        is queued as it arrives.  Runs in a daemon thread for the process's life.
-        """
-        out = self.proc.stdout
-        if out is not None:
-            for line in iter(out.readline, ""):
-                self._lines.put(line)
-        self._lines.put(None)
-
-    def _next_line(self, timeout: float) -> str | None:
+    def _next_line(self, timeout: float) -> OutputLine | None:
         """Return the next agda line, or None at EOF; raise `queue.Empty` on silence.
 
         `queue.Empty` after `timeout` seconds of no output is how a command

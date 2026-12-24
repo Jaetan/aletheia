@@ -356,17 +356,11 @@ hints:
     text: "int"
     count: 16
   - file: python/aletheia/cli.py
-    text: "int | None"
-    count: 1
-  - file: python/aletheia/cli.py
     text: "list[str] | None"
     count: 1
   - file: python/aletheia/cli.py
     text: "str"
-    count: 14
-  - file: python/aletheia/cli.py
-    text: "str | None"
-    count: 6
+    count: 11
   - file: python/aletheia/cli.py
     text: "type SignalUnitMap = dict[str, str]"
     count: 1
@@ -381,7 +375,7 @@ hints:
     count: 1
   - file: python/aletheia/client/_backend.py
     text: "int"
-    count: 92
+    count: 91
   - file: python/aletheia/client/_backend.py
     text: "int | None"
     count: 1
@@ -493,12 +487,16 @@ hints:
   - file: python/aletheia/client/_enrichment.py
     text: "str | None"
     count: 2
+  - file: python/aletheia/client/_entries.py
+    text: "object"
+    count: 1
+    reason: "enum.Enum._missing_ takes a value of any type in typeshed; EntryStatus overrides it to read any status byte but 0 as a refusal"
   - file: python/aletheia/client/_ffi.py
     text: "dict[str, JSONValue]"
     count: 1
   - file: python/aletheia/client/_ffi.py
     text: "int"
-    count: 4
+    count: 3
   - file: python/aletheia/client/_ffi.py
     text: "int | None"
     count: 2
@@ -540,9 +538,6 @@ hints:
     count: 2
   - file: python/aletheia/client/_helpers/rational.py
     text: "TypeGuard[int]"
-    count: 1
-  - file: python/aletheia/client/_helpers/rational.py
-    text: "int"
     count: 1
   - file: python/aletheia/client/_helpers/rational.py
     text: "int | Fraction"
@@ -978,7 +973,7 @@ hints:
     count: 4
   - file: python/tests/_residency_child.py
     text: "int"
-    count: 3
+    count: 2
   - file: python/tests/_residency_child.py
     text: "str"
     count: 2
@@ -1270,12 +1265,6 @@ hints:
   - file: python/tests/test_checks.py
     text: "str"
     count: 1
-  - file: python/tests/test_cli.py
-    text: "pytest.CaptureFixture[str]"
-    count: 25
-  - file: python/tests/test_cli.py
-    text: "str"
-    count: 1
   - file: python/tests/test_cli_parity.py
     text: "dict[object, object]"
     count: 1
@@ -1459,7 +1448,7 @@ hints:
     count: 2
   - file: python/tests/test_feature_matrix_parity.py
     text: "object"
-    count: 10
+    count: 8
   - file: python/tests/test_feature_matrix_parity.py
     text: "str"
     count: 4
@@ -1473,9 +1462,6 @@ hints:
     text: "dict[str, dict[str, int]]"
     count: 1
   - file: python/tests/test_ffi_abi_layout.py
-    text: "dict[str, int]"
-    count: 1
-  - file: python/tests/test_ffi_abi_layout.py
     text: "dict[str, type[ctypes.Structure]]"
     count: 1
   - file: python/tests/test_ffi_abi_layout.py
@@ -1486,7 +1472,7 @@ hints:
     count: 1
   - file: python/tests/test_ffi_struct_entries.py
     text: "int"
-    count: 2
+    count: 1
   - file: python/tests/test_ffi_struct_entries.py
     text: "int | None"
     count: 1
@@ -1869,9 +1855,6 @@ hints:
     text: "object"
     count: 2
   - file: python/tests/test_streaming_residency.py
-    text: "dict[str, float]"
-    count: 2
-  - file: python/tests/test_streaming_residency.py
     text: "int"
     count: 2
   - file: python/tests/test_streaming_residency.py
@@ -2025,7 +2008,7 @@ hints:
     count: 2
   - file: tools/_common.py
     text: "list[str]"
-    count: 11
+    count: 10
   - file: tools/_common.py
     text: "object"
     count: 1
@@ -2164,14 +2147,8 @@ hints:
     text: "object"
     count: 1
   - file: tools/_warm.py
-    text: "queue.Queue[str | None]"
-    count: 1
-  - file: tools/_warm.py
     text: "str"
     count: 11
-  - file: tools/_warm.py
-    text: "str | None"
-    count: 1
   - file: tools/_warm.py
     text: "subprocess.Popen[str]"
     count: 2
@@ -2225,7 +2202,7 @@ hints:
     count: 2
   - file: tools/bundle_validate.py
     text: "str"
-    count: 24
+    count: 23
   - file: tools/bundle_validate.py
     text: "str | None"
     count: 3
@@ -2783,7 +2760,7 @@ hints:
     count: 5
   - file: tools/coverage_run.py
     text: "list[str] | None"
-    count: 4
+    count: 1
   - file: tools/coverage_run.py
     text: "list[tuple[str, Callable[[Path, Spec], CoverageReport]]]"
     count: 1
@@ -2855,7 +2832,7 @@ hints:
     count: 1
   - file: tools/mutation_cpp.py
     text: "Mapping[str, object]"
-    count: 8
+    count: 5
   - file: tools/mutation_cpp.py
     text: "Sequence[Mapping[str, Ending]]"
     count: 1
@@ -3090,7 +3067,7 @@ hints:
     count: 1
   - file: tools/mutation_rust.py
     text: "Mapping[str, object]"
-    count: 3
+    count: 2
   - file: tools/mutation_rust.py
     text: "dict[SurvivorKey, int]"
     count: 2
@@ -3180,7 +3157,7 @@ hints:
     count: 1
   - file: tools/review_db.py
     text: "int"
-    count: 9
+    count: 7
   - file: tools/review_db.py
     text: "int | None"
     count: 2
@@ -3201,27 +3178,12 @@ hints:
     count: 22
   - file: tools/review_db.py
     text: "str | None"
-    count: 5
+    count: 1
   - file: tools/review_db.py
     text: "tuple[str, ...]"
     count: 1
   - file: tools/review_db.py
-    text: "tuple[str, int, int, int]"
-    count: 1
-  - file: tools/review_db.py
-    text: "tuple[str, int, str, str, int]"
-    count: 1
-  - file: tools/review_db.py
-    text: "tuple[str, int, str, str, str]"
-    count: 1
-  - file: tools/review_db.py
     text: "tuple[str, object]"
-    count: 1
-  - file: tools/review_db.py
-    text: "tuple[str, str, int]"
-    count: 2
-  - file: tools/review_db.py
-    text: "tuple[str]"
     count: 1
   - file: tools/review_db.py
     text: "type ReportResult = tuple[list[tuple[object, ...]], list[str]]"
@@ -3297,7 +3259,7 @@ hints:
     count: 2
   - file: tools/sbom_generate.py
     text: "int | None"
-    count: 2
+    count: 1
   - file: tools/sbom_generate.py
     text: "list[object]"
     count: 2
@@ -3315,10 +3277,10 @@ hints:
     count: 1
   - file: tools/sbom_generate.py
     text: "str"
-    count: 33
+    count: 32
   - file: tools/sbom_generate.py
     text: "str | None"
-    count: 5
+    count: 3
   - file: tools/sbom_generate.py
     text: "tuple[list[Component], set[tuple[str, str]]]"
     count: 1

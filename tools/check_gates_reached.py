@@ -49,12 +49,16 @@ _STRING = re.compile(r'"([^"]+)"')
 
 def check_targets(program: ShakeSource) -> set[GateName]:
     """Return the ``check-*`` targets the build program declares."""
-    return {GateName(name) for name in _PHONY.findall(program)}
+    return {GateName(phony[1]) for phony in _PHONY.finditer(program)}
 
 
 def needed(program: ShakeSource) -> set[GateName]:
     """Every name a Shake rule ``need``s."""
-    return {GateName(name) for block in _NEED.findall(program) for name in _STRING.findall(block)}
+    return {
+        GateName(name[1])
+        for block in _NEED.finditer(program)
+        for name in _STRING.finditer(block[1])
+    }
 
 
 def unreached(

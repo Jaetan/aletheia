@@ -174,9 +174,9 @@ def test_every_workflow_sets_up_the_ghc_the_shims_project_builds_with() -> None:
     pinned = WITH_COMPILER.findall(SHIM_PROJECT.read_text(encoding="utf-8"))
     assert len(pinned) == 1, pinned
     named = sorted(
-        (path.name, version)
+        (path.name, line[1])
         for path in workflow_files()
-        for version in GHC_VERSION_LINE.findall(path.read_text(encoding="utf-8"))
+        for line in GHC_VERSION_LINE.finditer(path.read_text(encoding="utf-8"))
     )
     assert named
     assert {version for _, version in named} == set(pinned), named
@@ -189,11 +189,11 @@ def test_every_workflow_sets_up_one_agda_and_one_standard_library() -> None:
     naming another would build with a toolchain nothing documents.
     """
     for pin in ("AGDA_VERSION", "STDLIB_VERSION"):
-        line = re.compile(rf"^\s+{pin}:\s*'([^']*)'\s*$", re.MULTILINE)
+        pinned = re.compile(rf"^\s+{pin}:\s*'([^']*)'\s*$", re.MULTILINE)
         named = sorted(
-            (path.name, version)
+            (path.name, line[1])
             for path in workflow_files()
-            for version in line.findall(path.read_text(encoding="utf-8"))
+            for line in pinned.finditer(path.read_text(encoding="utf-8"))
         )
         assert named, pin
         assert len({version for _, version in named}) == 1, named
@@ -359,7 +359,7 @@ def test_some_job_builds_mull() -> None:
 def _applied_patches(script: ShellText) -> list[TreePath]:
     """Return the patches under tools/mull/ the build script names outside its comments."""
     code = "\n".join(line for line in _lines(script) if not line.startswith("#"))
-    return sorted({TreePath(f"tools/{name}") for name in MULL_PATCH.findall(code)})
+    return sorted({TreePath(f"tools/{patch[0]}") for patch in MULL_PATCH.finditer(code)})
 
 
 def _hashed(path: TreePath, patterns: list[GlobPattern]) -> bool:
@@ -393,7 +393,7 @@ def test_every_mull_build_runs_on_a_miss_of_a_key_hashing_the_script_and_its_pat
             f"{job} keys the Mull cache other than as <prefix>-${{{{ hashFiles(<plain>, ...) }}}}"
             f": {key}"
         )
-        patterns = [GlobPattern(pattern) for pattern in QUOTED.findall(shape.group("patterns"))]
+        patterns = [GlobPattern(quoted[1]) for quoted in QUOTED.finditer(shape["patterns"])]
         for path in (MULL_BUILD, *patches):
             assert _hashed(path, patterns), f"{job}'s Mull key does not hash {path}"
 

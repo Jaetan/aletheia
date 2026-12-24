@@ -28,6 +28,7 @@ import argparse
 import sys
 from typing import TYPE_CHECKING
 
+from tools._branch_diff import LANE_TOOL_PATHS
 from tools._common import write_workflow_line
 from tools._progress import reporting
 from tools.mutation_run import BINDING_DIRS, KERNEL_PATHS, REPO_ROOT, bindings_in_scope
@@ -49,16 +50,14 @@ MEASURES_VAR = "LANE_MEASURES"
 # the workflow running all of it.
 BENCHMARK_GLOBAL_PATHS = (
     *KERNEL_PATHS,
+    *LANE_TOOL_PATHS,
     "benchmarks/",
     "tools/benchmark_budgets.py",
     "tools/benchmark_gate.py",
     "tools/benchmark_instructions.py",
     "tools/benchmark_scope.py",
     "tools/check_bench_schema.py",
-    "tools/mutation_run.py",  # the reading of the diff this question asks
-    "tools/_common.py",
-    "tools/_progress.py",
-    "tools/__init__.py",
+    "tools/mutation_run.py",  # which bindings a diff touches, the reading this question asks
     ".github/workflows/benchmark.yml",
     # The compilers every lane is built with, and their installs.
     ".go-version",

@@ -107,7 +107,7 @@ def _documented_trees(root: Path, tracked: Sequence[RelPath]) -> tuple[list[RelP
     text = read_tracked(root, _BUILD_FILE, _TREES_UNCHECKED)
     if isinstance(text, Unread):
         return [], [text.finding]
-    trees = sorted({RelPath(f"cpp/{name}") for name in _BUILD_TREE.findall(text)})
+    trees = sorted({RelPath(f"cpp/{tree[1]}") for tree in _BUILD_TREE.finditer(text)})
     if not trees:
         return [], [Prose(f"{_BUILD_FILE}: the build file documents no build directory")]
     return trees, []
@@ -117,8 +117,8 @@ def _documented_binaries(documents: Mapping[RelPath, Prose]) -> dict[RelPath, Re
     """Return each Go binary a document builds from ``go/``, with the first document printing it."""
     binaries: dict[RelPath, RelPath] = {}
     for rel, text in documents.items():
-        for name in _GO_BUILD.findall(text):
-            binaries.setdefault(RelPath(f"go/{name}"), rel)
+        for built in _GO_BUILD.finditer(text):
+            binaries.setdefault(RelPath(f"go/{built[1]}"), rel)
     return binaries
 
 

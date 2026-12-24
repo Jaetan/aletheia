@@ -52,16 +52,17 @@ test suite does.
 
 from __future__ import annotations
 
-import json
+import inspect
 import re
 import shutil
 import subprocess
 import sys
 from fractions import Fraction
 from pathlib import Path
-from typing import TYPE_CHECKING, Concatenate, TypedDict, override
+from typing import TYPE_CHECKING, Concatenate, TypedDict, cast, override
 
 import pytest
+from _kernel_rows import Envelope, refused_code
 from _stand_in import StandInName, stand_in_kernel
 from pytest_markdown_docs._runners import DefaultRunner, register_runner
 from pytest_markdown_docs.plugin import (
@@ -105,7 +106,6 @@ from aletheia.types import DLCCode
 from aletheia.yaml_loader import load_checks
 
 if TYPE_CHECKING:
-    import ctypes
     from collections.abc import Callable, Generator, Iterator
     from types import ModuleType
     from typing import TypeAliasType
@@ -114,6 +114,7 @@ if TYPE_CHECKING:
     from pytest_markdown_docs.definitions import FenceTestDefinition
 
     from aletheia import DBCDefinition
+    from aletheia.client._entries import AletheiaLibrary
     from aletheia.common_types import CoreCount
 
 _REPO_ROOT = Path(__file__).parent
@@ -218,7 +219,7 @@ def _show_runtime() -> None:
     _HIDDEN.undo()
 
 
-def _start_shown(lib: ctypes.CDLL, cores: CoreCount | None) -> None:
+def _start_shown(lib: AletheiaLibrary, cores: CoreCount | None) -> None:
     _show_runtime()
     _real_start(lib, cores)
 
@@ -247,9 +248,9 @@ def _hide_runtime() -> None:
     _HIDDEN.setattr(RTSState, "initialized", False)
     _HIDDEN.setattr(RTSState, "lib", None)
     _HIDDEN.setattr(_ffi, "start_runtime_on", _start_shown)
-    for name, method in vars(AletheiaClient).items():
-        if not name.startswith("_") and callable(method):
-            _HIDDEN.setattr(AletheiaClient, name, _showing(method))
+    for method in filter(inspect.isfunction, vars(AletheiaClient).values()):
+        if not method.__name__.startswith("_"):
+            _HIDDEN.setattr(AletheiaClient, method.__name__, _showing(method))
 
 
 def _harness_create_template[**P](*_args: P.args, **_kwargs: P.kwargs) -> None:
@@ -551,7 +552,7 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None]:
     if not isinstance(item, MarkdownInlinePythonItem):
         return (yield)
     # The item resolves its fixtures as it runs, so the log is asked for first.
-    log = Path(item.fixture_request.getfixturevalue("refusal_log"))
+    log = cast("Path", item.fixture_request.getfixturevalue("refusal_log"))
     before = log.stat().st_size
     try:
         result = yield
@@ -559,8 +560,8 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None]:
         _show_runtime()
     with log.open(encoding="utf-8") as read:
         _ = read.seek(before)
-        envelopes = [line.split("\t", 1)[1] for line in read.read().splitlines()]
-    refused = [ErrorCode(json.loads(envelope)["code"]) for envelope in envelopes]
+        envelopes = [Envelope(line.split("\t", 1)[1]) for line in read.read().splitlines()]
+    refused = [refused_code(envelope) for envelope in envelopes]
     stated = _stated_refusals(item)
     assert refused == stated, (
         f"the kernel refused [{' '.join(refused)}], the fence states [{' '.join(stated)}]: an"

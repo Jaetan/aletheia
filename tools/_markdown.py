@@ -286,8 +286,8 @@ def _records_first_line[**P](
 def _inline_lines(state: StateCore) -> None:
     """Record on every inline no block rule recorded the line its text starts on: its first."""
     for token in state.tokens:
-        if token.type == "inline" and token.map is not None:
-            _ = token.meta.setdefault("line", token.map[0] + 1)
+        if token.type == "inline" and token.map is not None and "line" not in token.meta:
+            token.meta["line"] = token.map[0] + 1
 
 
 def commonmark() -> MarkdownIt:

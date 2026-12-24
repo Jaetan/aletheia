@@ -589,7 +589,15 @@ def agda_version() -> AgdaVersion:
     return AgdaVersion(read.stdout.strip())
 
 
-def _arguments() -> argparse.Namespace:
+class _Options(argparse.Namespace):
+    """What the command line asks for: ``check`` names no bundle, ``check-bundle`` no libraries."""
+
+    command: Command
+    bundle: Path
+    libraries: list[Path]
+
+
+def _arguments() -> _Options:
     """Parse the command line."""
     parser = argparse.ArgumentParser(description="Stage and hold the bundle's licence texts.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -600,28 +608,25 @@ def _arguments() -> argparse.Namespace:
     _ = staging.add_argument("libraries", type=Path, nargs="+", help="the libraries bundled")
     bundle = commands.add_parser("check-bundle", help="hold a staged bundle's licence texts")
     _ = bundle.add_argument("bundle", type=Path, help="the bundle's root")
-    return parser.parse_args()
+    return parser.parse_args(namespace=_Options())
 
 
 def main() -> ExitStatus:
     """Run the command the command line names, reporting each finding."""
     args = _arguments()
-    command = cast("Command", args.command)
     kept = REPO / KEPT
     try:
         depends = agda_depends(Prose((REPO / AGDA_LIB).read_text(encoding="utf-8")))
         versions = Versions(ghc_libffi(), agda_version(), depends)
-        if command == "check":
+        if args.command == "check":
             record = read_record(Prose((kept / RECORD).read_text(encoding="utf-8")))
             audit = read_audit(Prose((kept / AUDIT).read_text(encoding="utf-8")))
-            libraries = cast("list[Path]", args.libraries)
-            found = kept_findings(libraries, versions, ghc_version(), kept, record)
+            found = kept_findings(args.libraries, versions, ghc_version(), kept, record)
             found += audit_findings(record, audit, kept)
-        elif command == "stage":
-            bundle, libraries = cast("Path", args.bundle), cast("list[Path]", args.libraries)
-            found = stage(bundle, libraries, versions, kept)
+        elif args.command == "stage":
+            found = stage(args.bundle, args.libraries, versions, kept)
         else:
-            found = bundle_findings(cast("Path", args.bundle), versions, kept)
+            found = bundle_findings(args.bundle, versions, kept)
     except (OSError, RuntimeError, YAMLError, LicenceUnreadError) as exc:
         emit(f"bundle-licences: {exc}; the licence texts are unchecked")
         return UNCHECKED
@@ -629,7 +634,7 @@ def main() -> ExitStatus:
         emit(f"bundle-licences: {finding}")
     if found:
         return FOUND
-    emit(f"bundle-licences: {_HELD[command]}")
+    emit(f"bundle-licences: {_HELD[args.command]}")
     return HELD
 
 

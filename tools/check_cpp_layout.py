@@ -341,6 +341,13 @@ def _read(path: Path) -> Prose | None:
         return None
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    base: Revision
+    write_roster: bool
+
+
 def main() -> ExitStatus:
     """Refuse a record, a type list or a SOVERSION that disagrees with the headers or the base."""
     ap = argparse.ArgumentParser(description=DESCRIPTION)
@@ -348,7 +355,7 @@ def main() -> ExitStatus:
     _ = ap.add_argument(
         "--write-roster", action="store_true", help=f"rewrite {ROSTER} from the headers"
     )
-    arguments = ap.parse_args()
+    arguments = ap.parse_args(namespace=_Options())
     top = git_toplevel()
     declared = roster(top / INCLUDE_ROOT, [top / rel for rel in git_ls_files(top, HEADERS)])
     if arguments.write_roster:
@@ -366,7 +373,7 @@ def main() -> ExitStatus:
         if cmake_text is not None
         else Prose(f"{CMAKE} cannot be read")
     )
-    base = base_record(top, Revision(str(arguments.base)))
+    base = base_record(top, arguments.base)
     if not isinstance(record, Record) or isinstance(cmake, str) or isinstance(base, str):
         unread = next(r for r in (record, cmake, base) if isinstance(r, str))
         _ = sys.stderr.write(f"{TOOL}: FAIL: {unread}\n")

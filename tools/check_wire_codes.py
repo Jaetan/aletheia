@@ -131,7 +131,7 @@ def parse_kernel_codes(
 
 def collect_shim_codes(text: SourceText) -> list[WireCode]:
     """Return the codes the shim's envelope literals spell, in file order, each once."""
-    return [WireCode(code) for code in dict.fromkeys(_SHIM_CODE_RE.findall(text))]
+    return list(dict.fromkeys(WireCode(code[1]) for code in _SHIM_CODE_RE.finditer(text)))
 
 
 def parse_shim_codes(source: Path) -> list[WireCode]:
@@ -234,6 +234,14 @@ def compare_vocabulary(label: str, emitted: list[str], ssot: list[str]) -> list[
     return diffs
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    agda_root: Path
+    shim_source: Path
+    yaml: Path
+
+
 def main() -> int:
     """Check both wire-code vocabularies against their emitters; report any divergence."""
     parser = argparse.ArgumentParser(
@@ -251,7 +259,7 @@ def main() -> int:
     _ = parser.add_argument(
         "--yaml", type=Path, default=DEFAULT_YAML_PATH, help="SSOT YAML path (test seam)"
     )
-    args = parser.parse_args()
+    args = parser.parse_args(namespace=_Options())
 
     try:
         issue_kernel = parse_kernel_codes(

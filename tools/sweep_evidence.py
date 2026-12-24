@@ -38,9 +38,16 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import NewType, cast
+from typing import NewType
 
-from tools._common import emit, find_executable, git_clean_env, git_toplevel, run_capture
+from tools._common import (
+    RelPath,
+    emit,
+    find_executable,
+    git_clean_env,
+    git_toplevel,
+    run_capture,
+)
 from tools._records import UnusableRecordsDirError, environment, records_dir
 from tools.check_gate_claim import (
     SOURCES_UNRECORDED,
@@ -70,12 +77,22 @@ _TREE = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 _GIT = find_executable("git")
 
 
+def untracked_files(repo: Path) -> list[RelPath] | None:
+    """List the files git neither tracks nor ignores, or None when git cannot list them."""
+    others = run_capture(
+        [_GIT, "ls-files", "-z", "--others", "--exclude-standard"],
+        cwd=repo,
+        env=git_clean_env(),
+        errors="surrogateescape",
+    )
+    if others.returncode != 0:
+        return None
+    return [RelPath(path) for path in others.stdout.split("\0") if path]
+
+
 def worktree_tree(repo: Path) -> TreeId | None:
     """Name the tree of the tracked content as it stands, or None beside an untracked file."""
-    others = run_capture(
-        [_GIT, "ls-files", "--others", "--exclude-standard"], cwd=repo, env=git_clean_env()
-    )
-    if others.returncode != 0 or others.stdout.strip():
+    if untracked_files(repo) != []:
         return None
     return tracked_tree(repo)
 
@@ -142,13 +159,19 @@ def evidence_for(tree: TreeId, log_dir: Path) -> Path | None:
     return next((log for log in sorted(log_dir.glob("*.log")) if recorded_tree(log) == tree), None)
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    revisions: list[Revision]
+
+
 def main() -> ExitStatus:
     """Report, for each revision on the command line, the log that vouches for its tree."""
     parser = argparse.ArgumentParser(description="Say whether each revision's tree was swept.")
     _ = parser.add_argument(
         "revisions", nargs="+", type=Revision, help="the revisions about to be pushed"
     )
-    revisions = cast("list[Revision]", parser.parse_args().revisions)
+    revisions = parser.parse_args(namespace=_Options()).revisions
     try:
         repo = git_toplevel(Path.cwd())
         log_dir = records_dir(repo, environment())

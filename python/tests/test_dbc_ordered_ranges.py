@@ -15,21 +15,23 @@ from __future__ import annotations
 from typing import NewType
 
 import pytest
+from _dbc_helpers import DBCText
 
 from aletheia import AletheiaClient, ValidationIssue
 from aletheia.codes import IssueCode, IssueSeverity
 from aletheia.common_types import Prose
 
-DBCText = NewType("DBCText", str)
 # The geometry, scaling, range and unit of an SG_ line, as the line spells them.
 SignalSpec = NewType("SignalSpec", str)
 # A value description key as a VAL_ line spells it.
 KeyText = NewType("KeyText", str)
 
 _HEAD = 'VERSION ""\n\nNS_ :\n\nBS_:\n\nBU_: ECU\n\nBO_ 256 M: 8 ECU\n'
+# The statements after the SG_ line when a test adds none.
+_NO_TAIL = DBCText("")
 
 
-def _dbc(signal: SignalSpec, tail: DBCText = DBCText("")) -> DBCText:
+def _dbc(signal: SignalSpec, tail: DBCText = _NO_TAIL) -> DBCText:
     """Return a one-message DBC text carrying ``signal`` as its only SG_ line, then ``tail``."""
     return DBCText(_HEAD + f" SG_ S : {signal} ECU\n" + tail)
 

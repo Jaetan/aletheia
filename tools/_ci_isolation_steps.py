@@ -22,7 +22,7 @@ from tools._common import (
 from tools._run_ci_options import LaneName
 
 if TYPE_CHECKING:
-    from tools.check_tests_alone import Binding
+    from tools._common import CompiledBinding
     from tools.run_ci import Runner
 
 
@@ -33,7 +33,7 @@ class AloneStep(NamedTuple):
     needs: tuple[GateName, ...]
 
 
-STEPS: dict[Binding, AloneStep] = {
+STEPS: dict[CompiledBinding, AloneStep] = {
     "go": AloneStep(LaneName("misc"), (BUILD_STEP,)),
     "cpp": AloneStep(LaneName("cpp"), (BUILD_STEP, CPP_BUILD_STEP)),
     "rust": AloneStep(

@@ -180,7 +180,8 @@ def test_every_roster_case_has_its_siblings(row: Siblings) -> None:
 def test_every_go_case_is_in_the_roster() -> None:
     """A Go cross-binding case the roster does not name has no siblings anyone checks."""
     named = {row.go_case for row in _ROSTER}
-    cases = [GoCase(name) for name in _GO_CASE.findall(_GO_FILE.read_text(encoding="utf-8"))]
+    go_file = _GO_FILE.read_text(encoding="utf-8")
+    cases = [GoCase(case[1]) for case in _GO_CASE.finditer(go_file)]
     assert cases, f"{_GO_FILE} holds no TestCrossBinding_ case, so the roster checks nothing"
     unnamed = [case for case in cases if case not in named]
     assert not unnamed, unnamed

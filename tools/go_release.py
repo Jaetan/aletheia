@@ -749,6 +749,15 @@ def _check_commit(root: Path, revision: Revision) -> ExitStatus:
     return _report(check_commit(root, commit, None), held)
 
 
+class _Options(argparse.Namespace):
+    """A command, and the one argument it takes: a remote, a revision or a version."""
+
+    command: CommandWord
+    remote: RemoteName
+    revision: Revision
+    version: ReleaseVersion
+
+
 def main(argv: list[CommandWord] | None = None) -> ExitStatus:
     """Run the command ``argv`` names."""
     parser = argparse.ArgumentParser(description=HelpText(__doc__ or ""))
@@ -759,7 +768,7 @@ def main(argv: list[CommandWord] | None = None) -> ExitStatus:
     _ = commands.add_parser("check-commit").add_argument("revision", type=Revision)
     _ = commands.add_parser("check-publishable").add_argument("revision", type=Revision)
     _ = commands.add_parser("check-published").add_argument("version", type=ReleaseVersion)
-    arguments = parser.parse_args(argv)
+    arguments = parser.parse_args(argv, namespace=_Options())
     if arguments.command == "check-published" and not _is_version(arguments.version):
         parser.error(f"not a release version X.Y.Z: {arguments.version!r}")
     root = REPO_ROOT
@@ -767,28 +776,28 @@ def main(argv: list[CommandWord] | None = None) -> ExitStatus:
         W("move-major"): lambda: move_major(root),
         W("write"): lambda: write(root),
         W("check"): lambda: check(root),
-        W("check-commit"): lambda: _check_commit(root, cast("Revision", arguments.revision)),
+        W("check-commit"): lambda: _check_commit(root, arguments.revision),
         W("check-publishable"): lambda: _report(
-            check_publishable(root, commit_of(root, cast("Revision", arguments.revision))),
+            check_publishable(root, commit_of(root, arguments.revision)),
             Prose("the commit holds what the tag-time checks will ask"),
         ),
         W("check-tags"): lambda: _report(
             check_tags(
                 root,
                 [RefLine(line) for line in sys.stdin.read().splitlines()],
-                cast("RemoteName", arguments.remote),
+                arguments.remote,
             ),
             Prose(
                 "the release tags pushed keep the two pushes' order, on a commit check-commit holds"
             ),
         ),
         W("check-published"): lambda: _report(
-            check_published(root, cast("ReleaseVersion", arguments.version)),
+            check_published(root, arguments.version),
             Prose("the published modules hash as the tagged commit records or holds them"),
         ),
     }
     try:
-        return actions[cast("CommandWord", arguments.command)]()
+        return actions[arguments.command]()
     except CannotCheckError as error:
         emit(f"go_release: cannot check: {error}")
         return ExitStatus(2)

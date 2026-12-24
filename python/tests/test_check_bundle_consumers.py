@@ -19,7 +19,8 @@ from _ci_runner import ci_runner
 
 from tools import bundle_rust_manifest, check_bundle_consumers
 from tools._ci_steps import register_all_steps
-from tools._common import CPP_CONFIGURE_STEP, CommandWord, RelPath
+from tools._common import COMPILED_BINDINGS, CPP_CONFIGURE_STEP, CommandWord, RelPath
+from tools._documents import table
 from tools.bundle_rust_manifest import ManifestText, staged_manifest
 
 if TYPE_CHECKING:
@@ -42,8 +43,7 @@ def test_the_repository_manifest_is_staged_without_its_examples() -> None:
     staged = tomllib.loads(staged_manifest(text))
     assert "example" in repo
     assert "example" not in staged
-    _ = repo.pop("example")
-    assert staged == repo
+    assert staged == {key: value for key, value in repo.items() if key != "example"}
 
 
 def test_a_table_after_an_example_is_kept_and_the_example_s_comment_goes() -> None:
@@ -74,7 +74,7 @@ def test_the_dist_rule_stages_the_manifest_without_examples() -> None:
 
 def test_a_branch_reaches_each_consumer_by_its_binding_or_the_gate() -> None:
     """No diff, or an empty one, builds every consumer; a change elsewhere builds none."""
-    for binding in check_bundle_consumers.BINDINGS:
+    for binding in COMPILED_BINDINGS:
         assert check_bundle_consumers.in_scope(binding, None)
         assert check_bundle_consumers.in_scope(binding, [])
         assert check_bundle_consumers.in_scope(
@@ -97,7 +97,7 @@ def test_the_rust_consumer_builds_against_the_crate_as_staged(tmp_path: Path) ->
     consumer = tomllib.loads(
         (tmp_path / "consumer_rust" / "Cargo.toml").read_text(encoding="utf-8")
     )
-    assert consumer["dependencies"] == {"aletheia": {"path": str(crate)}}
+    assert table(consumer, "dependencies") == {"aletheia": {"path": str(crate)}}
     lock = (crate / "Cargo.lock").read_bytes()
     assert (tmp_path / "consumer_rust" / "Cargo.lock").read_bytes() == lock
     assert [(step.argv[1:], step.cwd) for step in steps] == [
@@ -161,5 +161,5 @@ def test_a_branch_reaching_no_consumer_builds_nothing(
 ) -> None:
     """Out of scope, the gate says so and exits 0 without staging anything."""
     monkeypatch.setattr(check_bundle_consumers, "branch_changes", _changes_elsewhere)
-    for binding in check_bundle_consumers.BINDINGS:
+    for binding in COMPILED_BINDINGS:
         assert check_bundle_consumers.main([CommandWord("--binding"), CommandWord(binding)]) == 0

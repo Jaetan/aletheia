@@ -13,8 +13,11 @@ the gate-claim enforcer reads whether a sweep observed a commit's content from
 this provenance rather than from a timestamp.  A ``--fast`` sweep runs a
 subset and records no digest.  The header also records the tree of the tracked
 content the sweep observed, measured again in the summary: the record a push
-asks for (``tools/sweep_evidence.py``).  A subset sweep, a sweep beside an
-untracked file and one whose tree moved while it ran record no tree.
+asks for (``tools/sweep_evidence.py``).  A subset sweep, a CI sweep beside an
+untracked file and one whose tree moved while it ran record no tree.  Outside
+CI a run beside a file git neither tracks nor ignores is refused before its
+first step, each such file named: the gates that read git's list of files
+would pass over it.
 
 Invoked from:
   * ``python -m tools.run_ci`` (direct, manual or scripted), before a push
@@ -183,7 +186,7 @@ from tools._ci_steps import FAST_STEPS, HEAVY_STEPS, STEPS_AFTER_THE_LANES, regi
 from tools._common import BUILD_STEP, GateName, emit, find_executable, git_toplevel
 from tools._cpp_trees import RUNS_AFTER
 from tools._records import UnusableRecordsDirError, environment, records_dir
-from tools._resources import cpu_budget
+from tools._resources import cpu_budget, is_ci
 from tools._run_ci_options import LaneName, OptInOptions
 from tools._scheduler import (
     Step,
@@ -208,6 +211,7 @@ from tools.sweep_evidence import (
     TREE_UNRECORDED_SUBSET,
     TREE_UNRECORDED_UNTRACKED,
     TreeId,
+    untracked_files,
     worktree_tree,
 )
 
@@ -816,6 +820,43 @@ class Runner:
         return 1
 
 
+def _untracked_refusal(repo_root: Path) -> Prose | None:
+    """Name each file git neither tracks nor ignores, or None when there is none.
+
+    The gates that read git's list of files pass over such a file, so a local
+    run beside one would vouch for less than it seems to.
+    """
+    untracked = untracked_files(repo_root)
+    if untracked is None:
+        return Prose(
+            "run-ci: git cannot list the files it neither tracks nor ignores, so the run"
+            + " cannot say what its gates read\n"
+        )
+    if not untracked:
+        return None
+    # Git lists a repository inside the checkout as its directory, with a
+    # trailing slash, and never lists its files; marking it would stage it as
+    # an embedded repository.
+    named = "".join(
+        f"  {path} is a repository of its own: ignore it (.git/info/exclude) or remove it\n"
+        if path.endswith("/")
+        else f"  {path}\n"
+        for path in untracked
+    )
+    has_files = any(not path.endswith("/") for path in untracked)
+    return Prose(
+        "run-ci: git neither tracks nor ignores these files, so no gate that reads"
+        + " git's list of files reads them:\n"
+        + named
+        + (
+            "Mark each file for the index with `git add -N <path>`, or remove it, and run"
+            + " again.\n"
+            if has_files
+            else ""
+        )
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the full offline CI sweep, returning the process exit code."""
     opts = _run_ci_options.parse_args(argv)
@@ -825,6 +866,10 @@ def main(argv: list[str] | None = None) -> int:
         ctx = RunContext.discover(repo_root)
     except UnusableRecordsDirError as exc:
         _ = sys.stderr.write(f"run-ci: {exc}\n")
+        return 2
+    refusal = None if is_ci() else _untracked_refusal(repo_root)
+    if refusal is not None:
+        _ = sys.stderr.write(refusal)
         return 2
     runner = Runner(opts, ctx)
     cabal = ["cabal", "run", "shake", "--"]

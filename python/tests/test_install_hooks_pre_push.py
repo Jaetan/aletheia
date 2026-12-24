@@ -38,6 +38,14 @@ class Evidence(Enum):
     NEVER = "no sweep ever records the pushed tree, as for a dirty working tree"
 
 
+class SweepEnd(Enum):
+    """How the hook's own sweep ends: the runner's exit status."""
+
+    PASSES = 0
+    FAILS = 1
+    REFUSES_TO_START = 2
+
+
 # The ref lines git hands a pre-push hook on stdin, a file the hook runs, and
 # the commits one question to the evidence tool named.
 RefLines = NewType("RefLines", str)
@@ -85,7 +93,7 @@ def _faked_push(
     monkeypatch: pytest.MonkeyPatch,
     evidence: Evidence,
     *,
-    sweep_fails: bool = False,
+    sweep: SweepEnd = SweepEnd.PASSES,
     tags_refused: bool = False,
 ) -> PushedHook:
     """Load the pre-push hook with git and its two tools answered in-process.
@@ -93,10 +101,10 @@ def _faked_push(
     The hook's own ``subprocess`` name is patched: git names ``tmp_path`` as
     the work tree's root, the evidence tool answers as ``evidence`` says and
     writes down, one question per entry, the commits it was asked about, and
-    the sweep fails when ``sweep_fails`` says so, passes otherwise, and writes
-    down that it ran; the release tool writes down the ref lines it was handed
-    and refuses when ``tags_refused`` says so. The tool files are planted empty
-    because the hook looks for each before it runs it.
+    the sweep ends as ``sweep`` says and writes down that it ran; the release
+    tool writes down the ref lines it was handed and refuses when
+    ``tags_refused`` says so. The tool files are planted empty because the hook
+    looks for each before it runs it.
     """
     hook = _load_pre_push(tmp_path)
     (tmp_path / "tools").mkdir()
@@ -126,7 +134,7 @@ def _faked_push(
             )
         assert args[1:4] == ["-m", "tools.run_ci", "--parallel"], args
         sweeps.append(args)
-        return subprocess.CompletedProcess(args, int(sweep_fails), ToolOutput(""), ToolOutput(""))
+        return subprocess.CompletedProcess(args, sweep.value, ToolOutput(""), ToolOutput(""))
 
     monkeypatch.setattr(hook, "subprocess", types.SimpleNamespace(run=fake_run))
     return PushedHook(cast("Callable[[], ExitStatus]", hook.main), asked, sweeps, tagged)
@@ -147,6 +155,14 @@ _REFS = RefLines(
             f"refs/tags/t {_OTHER} refs/tags/t {'0' * 40}\n",
         ]
     )
+)
+
+
+# What the hook writes when it starts its own sweep, before the sweep answers.
+_SWEEP_STARTS = (
+    "pre-push: running the offline CI sweep (parallel lanes)...\n"
+    + "pre-push: run the sweep before pushing, so the connection does not idle\n"
+    + "pre-push: skip with `git push --no-verify` if needed\n\n"
 )
 
 
@@ -183,14 +199,18 @@ def test_pre_push_refuses_when_its_sweep_passed_on_another_tree(
     assert done.returncode == 1, done.stderr
     assert len(faked.sweeps) == 1
     assert len(faked.asked) == 2
-    assert "push refused" in done.stderr
+    assert done.stderr == _SWEEP_STARTS + (
+        "\npre-push: the sweep passed on the working tree, which is not the tree\n"
+        + "pre-push: being pushed, so the push is refused.  Commit or stash what differs,\n"
+        + "pre-push: then re-push.\n"
+    )
 
 
 def test_pre_push_refuses_a_failed_sweep_and_points_at_its_log(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A failed sweep refuses the push and sends the reader to the records directory."""
-    faked = _faked_push(tmp_path, monkeypatch, Evidence.NEVER, sweep_fails=True)
+    faked = _faked_push(tmp_path, monkeypatch, Evidence.NEVER, sweep=SweepEnd.FAILS)
     done = _push(faked, _REFS, monkeypatch)
     assert done.returncode == 1, done.stderr
     assert len(faked.sweeps) == 1
@@ -200,6 +220,20 @@ def test_pre_push_refuses_a_failed_sweep_and_points_at_its_log(
     assert "pre-push: the sweep's log is in the records directory that" in lines
     assert "pre-push: `python/.venv/bin/python -m tools._records` prints;" in lines
     assert "pre-push: review it, fix issues, re-push." in lines
+
+
+def test_pre_push_refuses_a_sweep_that_refused_to_start_and_points_at_no_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A runner that refuses before its first step has printed why, so no log is named."""
+    faked = _faked_push(tmp_path, monkeypatch, Evidence.NEVER, sweep=SweepEnd.REFUSES_TO_START)
+    done = _push(faked, _REFS, monkeypatch)
+    assert done.returncode == 1, done.stderr
+    assert len(faked.sweeps) == 1
+    assert faked.asked == [f"{_PUSHED} {_OTHER}"]
+    assert done.stderr == _SWEEP_STARTS + (
+        "\npre-push: the sweep refused to start (its reason is above), push refused.\n"
+    )
 
 
 def test_pre_push_allows_a_deletion_which_pushes_no_commit(

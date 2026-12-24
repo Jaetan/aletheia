@@ -58,6 +58,7 @@ import io
 import os
 import sys
 import traceback
+from enum import StrEnum
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, NewType, NoReturn, Protocol, cast
@@ -97,8 +98,12 @@ if TYPE_CHECKING:
 # The variable naming the file a mutant's run writes to, set in its process alone.
 WITNESS_FILE_ENV: EnvName = cast("EnvName", "ALETHEIA_MUTATION_WITNESS")
 
-# The parameter of mutmut's run_tests that names the mutant whose tests run.
-MUTANT_PARAMETER = "mutant_name"
+
+class RunParameter(StrEnum):
+    """The parameter of mutmut's ``run_tests`` the witness reads: the mutant whose tests run."""
+
+    MUTANT = "mutant_name"
+
 
 # The file in the witness directory holding one line per named run, its mutant's name.
 TALLY_FILE = "witnessed-runs.log"
@@ -186,15 +191,16 @@ def witnessed[**P, R](run_tests: Callable[P, R], witness_dir: Path, maps: Path) 
     returns or raises reads its process's heap from ``maps`` as it ends.
     """
     signature = inspect.signature(run_tests)
-    if MUTANT_PARAMETER not in signature.parameters:
-        message = f"{run_tests!r} takes no {MUTANT_PARAMETER}: no mutant's run could be told"
+    if RunParameter.MUTANT not in signature.parameters:
+        message = f"{run_tests!r} takes no {RunParameter.MUTANT}: no mutant's run could be told"
         raise TypeError(message)
 
     def run(*args: P.args, **kwargs: P.kwargs) -> R:
-        mutant = signature.bind(*args, **kwargs).arguments.get(MUTANT_PARAMETER)
-        if mutant is None:
-            return run_tests(*args, **kwargs)
-        name = MutantName(str(mutant))
+        match signature.bind(*args, **kwargs).arguments:
+            case {RunParameter.MUTANT: str() as mutant}:
+                name = MutantName(mutant)
+            case _:
+                return run_tests(*args, **kwargs)
         with (witness_dir / TALLY_FILE).open("a", encoding="utf-8") as tally:
             _ = tally.write(f"{name}\n")
         running = running_path(witness_dir, name)
@@ -284,6 +290,13 @@ def dealing[D, R, B](collect: Lister[D, R, B], deal: Deal) -> Lister[D, R, B]:
     return collect_dealt
 
 
+class _Options(argparse.Namespace):
+    """The options of the witness's own, mutmut's left aside."""
+
+    witness_dir: Path
+    shard: Deal | None
+
+
 def main(argv: list[CommandWord] | None = None) -> NoReturn:
     """Install the witness in this process, then run mutmut's command line on the rest."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
@@ -298,18 +311,16 @@ def main(argv: list[CommandWord] | None = None) -> NoReturn:
         type=lambda text: parse_deal(DealText(text)),
         help="test only the mutants a deal into N shards gives the K-th: K/N",
     )
-    known, rest = parser.parse_known_args(argv)
-    witness_dir = cast("Path", known.witness_dir)
-    witness_dir.mkdir(parents=True, exist_ok=True)
+    known, rest = parser.parse_known_args(argv, namespace=_Options())
+    known.witness_dir.mkdir(parents=True, exist_ok=True)
     # mutmut is the mutation extra's alone, so it is imported where it is used.
     runner = cast("type[PytestRunner]", import_module("mutmut.runners.harness").PytestRunner)
-    runner.run_tests = witnessed(runner.run_tests, witness_dir, PROCESS_MAPS)
+    runner.run_tests = witnessed(runner.run_tests, known.witness_dir, PROCESS_MAPS)
     mutmut_main = cast("_MutmutMain", import_module("mutmut.__main__"))
-    deal = cast("Deal | None", known.shard)
-    if deal is not None:
+    if known.shard is not None:
         # mutmut's run looks the listing up in its module as it runs.
         mutmut_main.collect_source_file_mutation_data = dealing(
-            mutmut_main.collect_source_file_mutation_data, deal
+            mutmut_main.collect_source_file_mutation_data, known.shard
         )
     mutmut_main.cli.main(args=rest, prog_name="mutmut")
     raise SystemExit(0)

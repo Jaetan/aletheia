@@ -89,7 +89,7 @@ import sqlite3
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, NewType, NotRequired, TypedDict, cast
 
 from tools._common import emit
 
@@ -498,6 +498,22 @@ def build_db(repo_root: Path) -> sqlite3.Connection:
 
 # ─────────────────────────── canned reports ──────────────────────────────
 
+# What a report's query reads of a finding: its category's language, number and
+# name, its round, its severity and its disposition, and how many share them.
+CategoryLanguage = NewType("CategoryLanguage", str)
+CategoryNumber = NewType("CategoryNumber", int)
+CategoryName = NewType("CategoryName", str)
+RoundId = NewType("RoundId", str)
+SeverityName = NewType("SeverityName", str)
+DispositionName = NewType("DispositionName", str)
+FindingCount = NewType("FindingCount", int)
+
+type _TrendRow = tuple[CategoryLanguage, CategoryNumber, CategoryName, RoundId, FindingCount]
+type _GraduationRow = tuple[
+    CategoryLanguage, CategoryNumber, CategoryName, RoundId, DispositionName
+]
+type _CriticalHighRow = tuple[RoundId, FindingCount, FindingCount, FindingCount]
+
 
 def _cell(value: object) -> str:
     """Render one table cell: the empty string for ``None``, else ``str(value)``."""
@@ -512,7 +528,7 @@ def _print_table(rows: list[tuple[object, ...]], headers: list[str]) -> None:
     header_row: tuple[str, ...] = tuple(headers)
     body_rows: list[tuple[str, ...]] = [tuple(_cell(c) for c in r) for r in rows]
     cols = list(zip(*([header_row, *body_rows]), strict=False))
-    widths = [max(len(c) for c in col) for col in cols]
+    widths = [max(map(len, col)) for col in cols]
     fmt = "  ".join(f"{{:<{w}}}" for w in widths)
     emit(fmt.format(*headers))
     emit(fmt.format(*("-" * w for w in widths)))
@@ -522,8 +538,8 @@ def _print_table(rows: list[tuple[object, ...]], headers: list[str]) -> None:
 
 def _round_ids(cur: sqlite3.Cursor) -> list[str]:
     """Return all round ids in ascending order."""
-    raw = cur.execute("SELECT id FROM rounds ORDER BY id").fetchall()
-    return [cast("tuple[str]", r)[0] for r in raw]
+    rows: list[tuple[RoundId]] = cur.execute("SELECT id FROM rounds ORDER BY id").fetchall()
+    return [round_id for (round_id,) in rows]
 
 
 def report_category_trend(conn: sqlite3.Connection) -> ReportResult:
@@ -533,15 +549,14 @@ def report_category_trend(conn: sqlite3.Connection) -> ReportResult:
     """
     cur = conn.cursor()
     rounds = _round_ids(cur)
-    raw = cur.execute(
+    rows: list[_TrendRow] = cur.execute(
         """SELECT category_language, category_number, category_name, round, COUNT(*)
            FROM findings
            GROUP BY category_language, category_number, category_name, round
            ORDER BY category_language, category_number"""
     ).fetchall()
     pivot: dict[tuple[str, int, str], dict[str, int]] = {}
-    for row in raw:
-        lang, num, name, rnd, cnt = cast("tuple[str, int, str, str, int]", row)
+    for lang, num, name, rnd, cnt in rows:
         pivot.setdefault((lang, num, name), {})[rnd] = cnt
     headers = ["lang", "cat", "name", *rounds]
     out_rows: list[tuple[object, ...]] = [
@@ -580,11 +595,10 @@ def report_severity_trend(conn: sqlite3.Connection) -> ReportResult:
     rounds = _round_ids(cur)
     severities = ["critical", "high", "medium", "low", "info"]
     grid: dict[str, dict[str, int]] = {sev: dict.fromkeys(rounds, 0) for sev in severities}
-    raw = cur.execute(
+    rows: list[tuple[SeverityName, RoundId, FindingCount]] = cur.execute(
         "SELECT severity, round, COUNT(*) FROM findings GROUP BY severity, round"
     ).fetchall()
-    for row in raw:
-        sev, rnd, cnt = cast("tuple[str, str, int]", row)
+    for sev, rnd, cnt in rows:
         grid[sev][rnd] = cnt
     headers = ["severity", *rounds]
     out_rows: list[tuple[object, ...]] = [
@@ -602,11 +616,10 @@ def report_disposition_mix(conn: sqlite3.Connection) -> ReportResult:
     rounds = _round_ids(cur)
     dispositions = sorted(_VALID_DISPOSITIONS)
     grid: dict[str, dict[str, int]] = {d: dict.fromkeys(rounds, 0) for d in dispositions}
-    raw = cur.execute(
+    rows: list[tuple[DispositionName, RoundId, FindingCount]] = cur.execute(
         "SELECT disposition, round, COUNT(*) FROM findings GROUP BY disposition, round"
     ).fetchall()
-    for row in raw:
-        disp, rnd, cnt = cast("tuple[str, str, int]", row)
+    for disp, rnd, cnt in rows:
         grid[disp][rnd] = cnt
     headers = ["disposition", *rounds]
     out_rows: list[tuple[object, ...]] = [
@@ -648,13 +661,12 @@ def _graduation_rows(cur: sqlite3.Cursor, recent: list[str]) -> list[tuple[objec
     ``ORDER BY real_earlier DESC, category_language, category_number``.
     """
     recent_set = set(recent)
-    raw = cur.execute(
+    rows: list[_GraduationRow] = cur.execute(
         """SELECT category_language, category_number, category_name, round, disposition
            FROM findings"""
     ).fetchall()
     tallies: dict[tuple[str, int], _CategoryTally] = {}
-    for row in raw:
-        lang, num, name, rnd, disp = cast("tuple[str, int, str, str, str]", row)
+    for lang, num, name, rnd, disp in rows:
         tallies.setdefault((lang, num), _CategoryTally()).observe(
             name, in_recent=rnd in recent_set, is_real=disp in _REAL_DISPOSITIONS
         )
@@ -727,7 +739,7 @@ def report_critical_high_trend(conn: sqlite3.Connection) -> ReportResult:
     prior round's zero for either severity.
     """
     cur = conn.cursor()
-    raw = cur.execute(
+    rows: list[_CriticalHighRow] = cur.execute(
         """SELECT round,
                   SUM(CASE WHEN severity='critical'
                            AND disposition IN ('FIX','FIX-PARTIAL') THEN 1 ELSE 0 END) AS critical,
@@ -742,8 +754,7 @@ def report_critical_high_trend(conn: sqlite3.Connection) -> ReportResult:
     out: list[tuple[object, ...]] = []
     prev_crit: int | None = None
     prev_high: int | None = None
-    for row in raw:
-        rnd, crit, high, regr = cast("tuple[str, int, int, int]", row)
+    for rnd, crit, high, regr in rows:
         flag = ""
         if prev_crit == 0 and crit > 0:
             flag = "CRITICAL-REGRESSED"
@@ -800,6 +811,22 @@ def _run_reports(
             _print_table(rows, headers)
 
 
+# A canned report's name (a key of REPORTS, or ``all``), a query, and a number of review rounds.
+ReportName = NewType("ReportName", str)
+SqlText = NewType("SqlText", str)
+RoundCount = NewType("RoundCount", int)
+
+
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    report: ReportName | None
+    query: SqlText | None
+    schema: bool
+    json: bool
+    graduation_rounds: RoundCount
+
+
 def main() -> int:
     """Parse arguments and run the requested schema dump / query / report."""
     ap = argparse.ArgumentParser(
@@ -822,29 +849,24 @@ def main() -> int:
         default=_DEFAULT_GRADUATION_ROUNDS,
         help="Window size for --report graduation (default 2).",
     )
-    args = ap.parse_args()
-    schema: bool = cast("bool", args.schema)
-    query: str | None = cast("str | None", args.query)
-    report: str | None = cast("str | None", args.report)
-    as_json: bool = cast("bool", args.json)
-    graduation_rounds: int = cast("int", args.graduation_rounds)
+    args = ap.parse_args(namespace=_Options())
 
-    if schema:
+    if args.schema:
         emit(_SCHEMA_SQL.strip())
         return 0
 
     repo_root = find_repo_root(Path(__file__).parent)
     conn = build_db(repo_root)
 
-    if query:
-        _run_query(conn, query, as_json=as_json)
+    if args.query:
+        _run_query(conn, args.query, as_json=args.json)
         return 0
 
-    if not report:
+    if not args.report:
         ap.print_help()
         return 0
 
-    _run_reports(conn, report, graduation_rounds=graduation_rounds, as_json=as_json)
+    _run_reports(conn, args.report, graduation_rounds=args.graduation_rounds, as_json=args.json)
     return 0
 
 

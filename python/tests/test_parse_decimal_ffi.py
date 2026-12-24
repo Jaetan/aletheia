@@ -41,9 +41,9 @@ from aletheia.client._ffi import (
     AletheiaDecimal,
     AletheiaText,
     KernelString,
-    configure_ffi_signatures,
     find_ffi_library,
     free_kernel_string,
+    open_library,
 )
 from aletheia.client._helpers.rational import decimal_value
 
@@ -55,8 +55,7 @@ pytestmark = pytest.mark.usefixtures("rts_up")
 
 # dlopen the built .so once and pin the signatures.  A failure's error is an
 # owned char* freed via aletheia_free_str.
-_LIB = ctypes.CDLL(str(find_ffi_library()))
-configure_ffi_signatures(_LIB)
+_LIB = open_library(find_ffi_library())
 
 
 def _parse_decimal(text: str) -> dict[str, object]:
@@ -135,7 +134,9 @@ _UTF8_CORPUS: Final = tuple(HexBytes(spelled) for spelled in (
 ))  # fmt: skip
 
 
-@pytest.mark.parametrize("hex_bytes", _UTF8_CORPUS, ids=lambda hex_bytes: hex_bytes or "empty")
+@pytest.mark.parametrize(
+    "hex_bytes", _UTF8_CORPUS, ids=[hex_bytes or "empty" for hex_bytes in _UTF8_CORPUS]
+)
 def test_parse_decimal_refuses_as_not_utf8_exactly_what_utf8_refuses(hex_bytes: HexBytes) -> None:
     """The shim refuses as not UTF-8 exactly the bytes Python's strict decoder refuses.
 

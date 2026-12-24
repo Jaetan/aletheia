@@ -38,13 +38,13 @@ def _text() -> CMakeText:
 
 def _catch_targets(text: CMakeText) -> set[TargetName]:
     """Return the targets that link Catch2's main, which take Catch2's options."""
-    return {TargetName(name) for name in _LINKS_CATCH.findall(text)}
+    return {TargetName(link[1]) for link in _LINKS_CATCH.finditer(text)}
 
 
 def test_the_registration_runs_a_suite_in_random_order() -> None:
     """The one function ctest registers a Catch2 suite through passes ``--order rand``."""
-    (body,) = _FUNCTION.findall(_text())
-    assert "add_test(NAME ${name} COMMAND ${name} --order rand)" in body
+    (function,) = _FUNCTION.finditer(_text())
+    assert "add_test(NAME ${name} COMMAND ${name} --order rand)" in function[1]
 
 
 def test_no_catch2_suite_is_registered_past_the_function() -> None:
@@ -52,12 +52,12 @@ def test_no_catch2_suite_is_registered_past_the_function() -> None:
     text = _text()
     catch = _catch_targets(text)
     assert catch
-    assert not catch & {TargetName(name) for name in _PLAIN_TEST.findall(text)}
+    assert not catch & {TargetName(test[1]) for test in _PLAIN_TEST.finditer(text)}
 
 
 def test_the_function_registers_catch2_suites_alone() -> None:
     """``--order rand`` is a Catch2 option, so every target the function registers links Catch2."""
     text = _text()
-    registered = {TargetName(name) for name in _CATCH_TEST.findall(text)}
+    registered = {TargetName(test[1]) for test in _CATCH_TEST.finditer(text)}
     assert registered
     assert registered <= _catch_targets(text)

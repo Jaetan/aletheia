@@ -24,9 +24,11 @@ import sqlite3
 from typing import TYPE_CHECKING, Literal, NewType
 
 import pytest
+from _planted_document import refusal_of
 
 from tools import mutation_cpp, mutation_cpp_runs, mutation_run
-from tools._common import RelPath
+from tools._common import EnvName, EnvValue, RelPath
+from tools._documents import DocumentText, ItemPlace
 from tools.mutation_cpp import elements_counts, run_cpp, union_slices
 from tools.mutation_cpp_census import BOOL_CALL_MUTATOR, SCALAR_CALL_MUTATOR
 from tools.mutation_cpp_elements import (
@@ -36,6 +38,7 @@ from tools.mutation_cpp_elements import (
     MutantId,
     MutatorName,
     SourceLine,
+    read_elements,
 )
 from tools.mutation_cpp_legs import (
     CPP_LEGS_ENV,
@@ -51,9 +54,13 @@ from tools.mutation_cpp_slices import CPP_SLICES, SuiteRuns
 from tools.mutation_report import MutantCount
 from tools.mutation_routes import MULL_TIMEDOUT
 
+from aletheia.common_types import Prose
+
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
+
+    from tools._documents import Step
 
 _SHA = "testsha"
 
@@ -261,7 +268,7 @@ def test_unset_stage_sweeps_the_tree_whole(monkeypatch: pytest.MonkeyPatch, tmp_
     assert report.error is None
     assert report.binding == "cpp"
     assert (report.total_mutants, report.survived) == (len(_ALL_MUTANTS), 1)
-    merged = json.loads((tmp_path / "cpp-mull.json").read_text())
+    merged = read_elements(json.loads((tmp_path / "cpp-mull.json").read_text()))
     statuses = {m["id"]: m["status"] for m in merged["files"][_FILE]["mutants"]}
     assert statuses[_SLICE_MUTANTS[_SliceNo(1)][0]] == "Survived"
     assert statuses[_SLICE_MUTANTS[_SliceNo(2)][0]] == "Killed"
@@ -441,6 +448,80 @@ def test_the_merge_refuses_a_leg_without_its_runs(
     merged = _merge(monkeypatch, tmp_path)
     assert merged.error is not None
     assert f"0 copies of {runs}" in merged.error
+
+
+_A_MUTANT = ("files", DocumentText(_FILE), "mutants", ItemPlace(0))
+
+
+@pytest.mark.parametrize(
+    ("path", "refusal"),
+    [
+        (("files",), Prose("files is not a mapping")),
+        (("files", DocumentText(_FILE)), Prose(f"files.{_FILE}.mutants is not a list")),
+        *(
+            ((*_A_MUTANT, field), Prose(f"files.{_FILE}.mutants.0.{field} is not a string"))
+            for field in ("id", "mutatorName", "status")
+        ),
+        *(
+            (
+                (*_A_MUTANT, "location", "start", field),
+                Prose(f"files.{_FILE}.mutants.0.location.start.{field} is not a whole number"),
+            )
+            for field in ("line", "column")
+        ),
+    ],
+)
+def test_an_elements_report_of_another_shape_is_refused_by_the_path(
+    path: tuple[Step, ...], refusal: Prose
+) -> None:
+    """What the lane reads is held to its kind, and what it does not read is kept."""
+    document = json.loads(json.dumps({**_elements(_ALL_MUTANTS, set()), "schemaVersion": "1.7"}))
+    assert read_elements(document) == document
+    assert refusal_of(read_elements, document, *path) == refusal
+
+
+def test_the_merge_refuses_a_leg_whose_report_does_not_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A report of another shape is a slice no verdict can count, and the refusal names it."""
+    legs = sliced_legs()
+    _download(tmp_path / "legs", *legs)
+    name = f"{legs[0].report_name}.json"
+    _ = next((tmp_path / "legs").rglob(name)).write_text('{"files": []}')
+    merged = _merge(monkeypatch, tmp_path)
+    assert merged.error == f"the {legs[0]} leg: {name}: files is not a mapping"
+
+
+def test_a_sweep_whose_report_does_not_read_has_no_verdict(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The leg's own sweep reads the report Mull wrote, and refuses one of another shape."""
+    name = f"{CppLeg().report_name}.json"
+
+    def built(_cmake: Prose, _paths: mutation_cpp.LegPaths) -> Prose:
+        return Prose("")
+
+    def in_order(_binary: Path, *, cwd: Path, environment: Mapping[EnvName, EnvValue]) -> None:
+        del cwd, environment
+
+    def swept(
+        _mull: Prose, paths: mutation_cpp.LegPaths, _leg: CppLeg
+    ) -> tuple[Prose, tuple[MutantCount, MutantCount]]:
+        _ = (paths.artifact_dir / name).write_text('{"files": []}')
+        return Prose(""), (MutantCount(1), MutantCount(0))
+
+    def counted(_sqlite: Path, _log: mutation_cpp_runs.MullLog) -> mutation_cpp_runs.FileRuns:
+        return {}
+
+    monkeypatch.setattr(mutation_cpp, "check_cpp_tools", lambda: ("cmake", "mull-runner-23"))
+    monkeypatch.setattr(mutation_cpp, "cpp_sweep_directory", lambda: tmp_path / "sweep")
+    monkeypatch.setattr(mutation_cpp, "build_cpp_mutation_tree", built)
+    monkeypatch.setattr(mutation_cpp, "order_refusal", in_order)
+    monkeypatch.setattr(mutation_cpp, "_run_cpp_lane", swept)
+    monkeypatch.setattr(mutation_cpp, "leg_runs", counted)
+    _stage(monkeypatch, None)
+    report = run_cpp(tmp_path)
+    assert report.error == f"the {CppLeg()} leg: {name}: files is not a mapping"
 
 
 def test_the_merge_refuses_a_doubled_leg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

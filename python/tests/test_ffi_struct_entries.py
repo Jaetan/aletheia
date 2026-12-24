@@ -23,10 +23,12 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Literal, NewType
 
 import pytest
+from _c_entries import EntryName, configured_entry, configured_library
 from _dbc_helpers import dbc, message, signal
-from _stand_in import StandInName, stand_in_kernel
+from _stand_in import StandInName, recording_kernel, stand_in_kernel
 
 from aletheia import Signal
+from aletheia.client._entries import StatusByte
 from aletheia.client._ffi import (
     AletheiaBuffer,
     AletheiaDecimal,
@@ -39,9 +41,9 @@ from aletheia.client._ffi import (
     KernelResponse,
     KernelString,
     Magnitude,
-    configure_ffi_signatures,
     find_ffi_library,
     free_kernel_string,
+    open_library,
     parse_json_object,
     take_error_envelope,
     uint128_value,
@@ -53,14 +55,15 @@ from aletheia.types import ParseDBCCommand, dump_json
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from aletheia.client._entries import AletheiaLibrary, Reference
+
 pytestmark = pytest.mark.usefixtures("rts_up")
 
 # The opaque session handle ``aletheia_init`` answers, held as the pointer it is so
 # it crosses every entry whole.
 StateHandle = NewType("StateHandle", ctypes.c_void_p)
 
-_LIB = ctypes.CDLL(str(find_ffi_library()))
-configure_ffi_signatures(_LIB)
+_LIB = open_library(find_ffi_library())
 
 # Speed occupies bits 0 to 15 and Rpm bits 16 to 31 of message 256.
 _PARSE_DBC: ParseDBCCommand = {
@@ -87,12 +90,13 @@ def _state() -> Iterator[StateHandle]:
         _LIB.aletheia_close(state)
 
 
-def _take_response(pointer: int) -> KernelResponse:
+def _take_response(pointer: KernelString | None) -> KernelResponse:
     """Read the bytes of a string the kernel allocated, and free it."""
+    assert pointer is not None, "the kernel answered no string"
     try:
         return KernelResponse(ctypes.string_at(pointer))
     finally:
-        free_kernel_string(_LIB, KernelString(pointer))
+        free_kernel_string(_LIB, pointer)
 
 
 def _error(buffer: AletheiaBuffer) -> str:
@@ -220,7 +224,7 @@ def test_a_text_the_header_refuses_is_refused_by_every_text_entry(state: StateHa
             assert envelope == expected
         assert (_fields(decimal.value), time_bound.microseconds) == (_ZERO, 0)
     empty_text = ctypes.byref(AletheiaText(None, 0))
-    empty = json.loads(_take_response(_LIB.aletheia_process(state, empty_text)))
+    empty = parse_json_object(_take_response(_LIB.aletheia_process(state, empty_text)))
     assert empty["code"] == "dispatch_invalid_json"
 
 
@@ -304,10 +308,8 @@ def test_a_refused_time_bound_writes_its_value_as_zero() -> None:
     assert time_bound.microseconds == 0
 
 
-def _stand_in(name: StandInName) -> ctypes.CDLL:
-    lib = ctypes.CDLL(str(stand_in_kernel(name)))
-    configure_ffi_signatures(lib)
-    return lib
+def _stand_in(name: StandInName) -> AletheiaLibrary:
+    return open_library(stand_in_kernel(name))
 
 
 @pytest.mark.parametrize("name", _STAND_INS)
@@ -342,7 +344,7 @@ def test_the_envelope_a_refusal_left_is_freed_once_read() -> None:
     The recording kernel counts the strings it frees, a NULL freeing nothing,
     so the count reads that the envelope's own block was released.
     """
-    lib = _stand_in(StandInName("recording_kernel"))
+    lib = recording_kernel()
     decimal = AletheiaDecimal()
     text = _text(EntryText(b"1"))
     assert lib.aletheia_parse_decimal(ctypes.byref(text), ctypes.byref(decimal)) == 1
@@ -351,9 +353,6 @@ def test_the_envelope_a_refusal_left_is_freed_once_read() -> None:
     assert envelope == {"status": "error", "code": "recording_kernel", "message": "parse_decimal"}
     assert lib.aletheia_test_free_count() == before + 1
 
-
-# A kernel entry's symbol, as the header names it.
-EntryName = NewType("EntryName", str)
 
 # An argument's position in an entry's call, from zero.
 ArgumentIndex = NewType("ArgumentIndex", int)
@@ -415,10 +414,10 @@ def test_an_argument_of_another_type_is_refused_before_the_library_runs(
     stand-in is the library, so an argument let through reaches an entry that
     reads only zeros.
     """
-    lib = _stand_in(StandInName("recording_kernel"))
+    lib = configured_library(stand_in_kernel(StandInName("recording_kernel")))
     pointees = _POINTEES[name]
     pointee = pointees[at]
-    declared = getattr(lib, name).argtypes
+    declared = configured_entry(lib, name).argtypes
     assert declared[at] is (ctypes.c_void_p if pointee is None else ctypes.POINTER(pointee))
     arguments = [
         (ctypes.c_ulong(0) if kind is None else ctypes.create_string_buffer(_ROOM))
@@ -432,7 +431,7 @@ def test_an_argument_of_another_type_is_refused_before_the_library_runs(
         else f"expected LP_{pointee.__name__} instance instead of c_char_Array_{_ROOM}"
     )
     with pytest.raises(ctypes.ArgumentError) as refused:
-        getattr(lib, name)(*arguments)
+        configured_entry(lib, name)(*arguments)
     assert str(refused.value) == f"argument {at + 1}: TypeError: {reason}"
 
 
@@ -445,6 +444,137 @@ _HOLLOW: dict[Pointee, Callable[[], ctypes.Structure]] = {
     AletheiaText: lambda: AletheiaText(None, 5),
     AletheiaFrame: lambda: AletheiaFrame(can_id=0x100, dlc=8, data_len=8),
     AletheiaSignalValues: lambda: AletheiaSignalValues(count=2),
+}
+
+# A caller of an entry answering a reply or a rendering, as the NULL test calls
+# it: on a session slot and a structure, or on a structure alone.
+type ReplyCall = (
+    Callable[[AletheiaLibrary, Reference | None, Reference | None], KernelString | None]
+    | Callable[[AletheiaLibrary, Reference | None], KernelString | None]
+)
+
+# A caller of an entry answering a status, on its session slot and three or two
+# structures, or on a text and its result.
+type StatusCall = (
+    Callable[
+        [AletheiaLibrary, Reference | None, Reference | None, Reference | None, Reference | None],
+        StatusByte,
+    ]
+    | Callable[[AletheiaLibrary, Reference | None, Reference | None, Reference | None], StatusByte]
+    | Callable[[AletheiaLibrary, Reference | None, Reference | None], StatusByte]
+)
+
+# The session every caller below hands its entry, in place of the slot it is
+# handed: none.
+_NO_STATE = ctypes.c_void_p()
+
+
+def _process(
+    lib: AletheiaLibrary, state: Reference | None, text: Reference | None, /
+) -> KernelString | None:
+    del state
+    return lib.aletheia_process(_NO_STATE, text)
+
+
+def _send_frame(
+    lib: AletheiaLibrary, state: Reference | None, frame: Reference | None, /
+) -> KernelString | None:
+    del state
+    return lib.aletheia_send_frame(_NO_STATE, frame)
+
+
+def _send_error(
+    lib: AletheiaLibrary, state: Reference | None, frame: Reference | None, /
+) -> KernelString | None:
+    del state
+    return lib.aletheia_send_error(_NO_STATE, frame)
+
+
+def _send_remote(
+    lib: AletheiaLibrary, state: Reference | None, frame: Reference | None, /
+) -> KernelString | None:
+    del state
+    return lib.aletheia_send_remote(_NO_STATE, frame)
+
+
+def _extract_signals(
+    lib: AletheiaLibrary, state: Reference | None, frame: Reference | None, /
+) -> KernelString | None:
+    del state
+    return lib.aletheia_extract_signals(_NO_STATE, frame)
+
+
+def _format_rational(lib: AletheiaLibrary, value: Reference | None, /) -> KernelString | None:
+    return lib.aletheia_format_rational(value)
+
+
+def _build_frame_bin(
+    lib: AletheiaLibrary,
+    state: Reference | None,
+    frame: Reference | None,
+    values: Reference | None,
+    out: Reference | None,
+    /,
+) -> StatusByte:
+    del state
+    return lib.aletheia_build_frame_bin(_NO_STATE, frame, values, out)
+
+
+def _update_frame_bin(
+    lib: AletheiaLibrary,
+    state: Reference | None,
+    frame: Reference | None,
+    values: Reference | None,
+    out: Reference | None,
+    /,
+) -> StatusByte:
+    del state
+    return lib.aletheia_update_frame_bin(_NO_STATE, frame, values, out)
+
+
+def _extract_signals_bin(
+    lib: AletheiaLibrary, state: Reference | None, frame: Reference | None, out: Reference | None, /
+) -> StatusByte:
+    del state
+    return lib.aletheia_extract_signals_bin(_NO_STATE, frame, out)
+
+
+def _parse_decimal(
+    lib: AletheiaLibrary, text: Reference | None, out: Reference | None, /
+) -> StatusByte:
+    return lib.aletheia_parse_decimal(text, out)
+
+
+def _parse_time_bound(
+    lib: AletheiaLibrary, text: Reference | None, out: Reference | None, /
+) -> StatusByte:
+    return lib.aletheia_parse_time_bound(text, out)
+
+
+def _check_property(
+    lib: AletheiaLibrary, text: Reference | None, out: Reference | None, /
+) -> StatusByte:
+    return lib.aletheia_check_property(text, out)
+
+
+# Each entry answering a reply or a rendering, and its caller.
+_REPLIES: dict[EntryName, ReplyCall] = {
+    EntryName("aletheia_process"): _process,
+    EntryName("aletheia_send_frame"): _send_frame,
+    EntryName("aletheia_send_error"): _send_error,
+    EntryName("aletheia_send_remote"): _send_remote,
+    EntryName("aletheia_extract_signals"): _extract_signals,
+    EntryName("aletheia_format_rational"): _format_rational,
+}
+
+# Each entry answering a status, and its caller.
+_STATUSES: dict[EntryName, StatusCall] = {
+    EntryName("aletheia_build_frame_bin"): _build_frame_bin,
+    EntryName("aletheia_update_frame_bin"): _update_frame_bin,
+    EntryName("aletheia_extract_signals_bin"): _extract_signals_bin,
+    EntryName("aletheia_parse_decimal"): _parse_decimal,
+    EntryName("aletheia_parse_time_bound"): _parse_time_bound,
+    EntryName("aletheia_check_property"): _check_property,
 }
 
 # Each pointer parameter of each entry, and each such field, on the kernel
@@ -481,18 +611,20 @@ def test_a_null_the_header_names_is_answered_and_never_read(
         else (None if where == "parameter" else ctypes.byref(_HOLLOW[kind]()))
         for index, kind in enumerate(_POINTEES[name])
     ]
-    entry = getattr(lib, name)
-    answer = entry(*arguments)
-    if entry.restype is ctypes.c_int8:
-        assert answer == 1
-    elif name == "aletheia_format_rational":
-        assert answer is None
-    elif answer is not None:
-        try:
-            reply = parse_json_object(KernelResponse(ctypes.string_at(answer)))
-        finally:
-            free_kernel_string(lib, KernelString(answer))
-        assert reply["status"] == "error"
+    if name in _STATUSES:
+        assert _STATUSES[name](lib, *arguments) == StatusByte(1)
+    elif name == "aletheia_free_buf":
+        lib.aletheia_free_buf(None)
+    else:
+        answer = _REPLIES[name](lib, *arguments)
+        if name == "aletheia_format_rational":
+            assert answer is None
+        elif answer is not None:
+            try:
+                reply = parse_json_object(KernelResponse(ctypes.string_at(answer)))
+            finally:
+                free_kernel_string(lib, answer)
+            assert reply["status"] == "error"
 
 
 def test_a_stand_in_answers_the_property_it_refuses_with_status_one() -> None:

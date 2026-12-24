@@ -570,11 +570,18 @@ def _run_lints(runner: Runner) -> None:
     runner.step("ruff", f"{ruff} check --no-cache {ruff_paths}", cwd=runner.repo_root)
     runner.step("ruff format", f"{ruff} format --check {ruff_paths}", cwd=runner.repo_root)
 
-    # basedpyright and pylint read the package's sources, tests and benchmarks
-    # and ROOT_PYTHON, one set for both, so neither covers less than its peer.
+    # basedpyright and pylint read the package's sources, tests, benchmarks and
+    # type stubs and ROOT_PYTHON, one set for both, so neither covers less than
+    # its peer; pylint's config skips the stubs, which basedpyright checks.
     # python/pyproject.toml gives the root's files the import paths they need:
     # basedpyright's executionEnvironments, pylint's init-hook.
-    lint_paths = ["aletheia/", "tests/", "benchmarks/", *(str(".." / p) for p in ROOT_PYTHON)]
+    lint_paths = [
+        "aletheia/",
+        "tests/",
+        "benchmarks/",
+        "stubs/",
+        *(str(".." / p) for p in ROOT_PYTHON),
+    ]
 
     # Invoke via ``runner.python -m basedpyright`` (not the bare ``basedpyright``
     # console script) for the same reason as ruff/pylint — CI launches this sweep

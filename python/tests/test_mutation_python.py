@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tools._documents import DocumentShapeError
 from tools.mutation_drift import drift_for
 from tools.mutation_go import Binding, ShortSha
 from tools.mutation_python import (
@@ -27,6 +28,7 @@ from tools.mutation_python import (
     is_python_shard,
     merge_refusal,
     python_stage,
+    read_exits,
     read_python_shards,
     read_record,
     record_python_shard,
@@ -128,6 +130,25 @@ def test_a_shard_whose_mutmut_made_nothing_records_nothing(tmp_path: Path) -> No
     (tmp_path / "mutants").mkdir()
     assert record_python_shard(ShardNumber(1), _COMMIT, tmp_path / "mutants", tmp_path) is None
     assert not list(tmp_path.glob("*.json"))
+
+
+def test_a_meta_of_another_shape_is_refused_by_its_file_and_the_path(tmp_path: Path) -> None:
+    """An exit is a whole number, or null for a mutant no test judged, and nothing else."""
+    name = MutantName("aletheia.a.x_f__mutmut_1")
+    _meta(tmp_path, {name: None})
+    assert read_exits(tmp_path) == {name: None}
+    meta = next(tmp_path.rglob("*.meta"))
+    for written, refusal in (
+        ('{"exit_code_by_key": []}', "exit_code_by_key is not a mapping"),
+        (
+            f'{{"exit_code_by_key": {{"{name}": "1"}}}}',
+            f"exit_code_by_key.{name} is not a whole number",
+        ),
+    ):
+        _ = meta.write_text(written, encoding="utf-8")
+        with pytest.raises(DocumentShapeError) as excinfo:
+            _ = read_exits(tmp_path)
+        assert str(excinfo.value) == f"{meta}: {refusal}"
 
 
 def _records() -> list[ShardRecord]:

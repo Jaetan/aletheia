@@ -18,8 +18,10 @@ from typing import TYPE_CHECKING, NewType, cast
 
 import pytest
 from _hypothesis_profiles import CI_PROFILE
+from _loaded_tools import ModuleName, loaded_tools
 
 from tools import _branch_diff, coverage_run
+from tools._documents import DocumentText, items, table, text
 from tools.coverage_run import CoverageReport, Figure
 
 from aletheia.common_types import Prose
@@ -29,9 +31,14 @@ if TYPE_CHECKING:
 
     from _processes import CommandWord
 
+    from tools._common import RelPath
+
 
 # The module directories ``go list -m`` prints, one a line.
 GoModuleListing = NewType("GoModuleListing", str)
+
+# The summary's key for whether every binding held its floors.
+_PASSED = DocumentText("passed")
 
 
 def _fake_diff(monkeypatch: pytest.MonkeyPatch, *, files: list[str], returncode: int = 0) -> None:
@@ -358,6 +365,32 @@ def test_the_scope_is_this_lanes_tables_over_the_mutation_lanes_reading(
     assert coverage_run.coverage_scope(coverage_run.REPO_ROOT) == expected
 
 
+@pytest.mark.process(
+    "a fresh interpreter binds only what the lane imports; this one holds every test's imports"
+)
+def test_a_branch_that_changes_a_module_the_lane_runs_on_measures_every_binding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lane's paths cover each module it loads, but the engines of the mutation lanes.
+
+    Those load with the scope function alone, and no figure comes from them.
+    """
+    monkeypatch.delenv("ALETHEIA_COVERAGE_NO_DIFF_SCOPE", raising=False)
+    engines = ("tools/mutation_", "tools/cpp_scratch.py")
+    loaded = [
+        module
+        for module in loaded_tools(ModuleName("tools.coverage_run"))
+        if module == "tools/mutation_run.py" or not module.startswith(engines)
+    ]
+    assert "tools/coverage_run.py" in loaded
+    unmeasured: list[RelPath] = []
+    for module in loaded:
+        _fake_diff(monkeypatch, files=[module])
+        if coverage_run.coverage_scope(coverage_run.REPO_ROOT) is not None:
+            unmeasured.append(module)
+    assert not unmeasured
+
+
 def test_the_mutation_lanes_own_escape_hatch_does_not_widen_this_lane(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -430,9 +463,9 @@ def test_main_archives_each_report_and_fails_on_one_binding_under_a_floor(
     monkeypatch.setattr(coverage_run, "RUNNERS", [("go", green), ("rust", red)])
     assert coverage_run.main([]) == 1
     summary = json.loads((tmp_path / "abc1234" / "summary.json").read_text())
-    assert summary["passed"] is False
-    assert summary["verdicts"]["go"]["status"] == "ok"
-    assert summary["verdicts"]["rust"]["lines"]["status"] == "under_floor"
+    assert table(summary)[_PASSED] is False
+    assert text(summary, "verdicts", "go", "status") == "ok"
+    assert text(summary, "verdicts", "rust", "lines", "status") == "under_floor"
     assert (tmp_path / "abc1234" / "go.json").is_file()
     assert "lines_pct: 50.00" in (tmp_path / "abc1234" / "baseline-rust.yaml").read_text()
     # One binding at a time: each writes its own summary and keeps the other's
@@ -441,13 +474,13 @@ def test_main_archives_each_report_and_fails_on_one_binding_under_a_floor(
     assert coverage_run.main(["--binding", "go"]) == 0
     assert coverage_run.main(["--binding", "rust"]) == 1
     whole = json.loads((tmp_path / "abc1234" / "summary.json").read_text())
-    assert sorted(whole["verdicts"]) == ["go", "rust"]
+    assert sorted(table(whole, "verdicts")) == ["go", "rust"]
     go_only = json.loads((tmp_path / "abc1234" / "summary-go.json").read_text())
-    assert list(go_only["verdicts"]) == ["go"]
-    assert go_only["passed"] is True
+    assert list(table(go_only, "verdicts")) == ["go"]
+    assert table(go_only)[_PASSED] is True
     rust_only = json.loads((tmp_path / "abc1234" / "summary-rust.json").read_text())
-    assert list(rust_only["verdicts"]) == ["rust"]
-    assert rust_only["passed"] is False
+    assert list(table(rust_only, "verdicts")) == ["rust"]
+    assert table(rust_only)[_PASSED] is False
     assert (tmp_path / "abc1234" / "go.json").is_file()
     assert (tmp_path / "abc1234" / "rust.json").is_file()
 
@@ -467,8 +500,8 @@ def test_main_measures_nothing_out_of_scope_and_passes(
     monkeypatch.setattr(coverage_run, "RUNNERS", [("go", never)])
     assert coverage_run.main([]) == 0
     summary = json.loads((tmp_path / "abc1234" / "summary.json").read_text())
-    assert summary["runs"] == []
-    assert summary["passed"] is True
+    assert not items(summary, "runs")
+    assert table(summary)[_PASSED] is True
 
 
 def test_each_binding_is_reported_as_the_run_reaches_it(

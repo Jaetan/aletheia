@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, NewType
 import pytest
 from _git_repo import commit, git
 
-from tools._common import EnvName, EnvValue
+from tools._common import EnvName, EnvValue, RelPath
 from tools._records import records_dir
 from tools.check_gate_claim import LogLine
 from tools.sweep_evidence import (
@@ -38,6 +38,7 @@ from tools.sweep_evidence import (
     main,
     recorded_tree,
     tree_of,
+    untracked_files,
     worktree_tree,
 )
 
@@ -154,6 +155,46 @@ def test_an_untracked_file_leaves_no_tree_to_vouch_for(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     (repo / "stray.txt").write_text("stray\n", encoding="utf-8")
     assert worktree_tree(repo) is None
+
+
+@pytest.mark.process(_GIT_ANSWERS)
+def test_the_untracked_files_are_those_git_neither_tracks_nor_ignores(tmp_path: Path) -> None:
+    """A stray file is listed by its path in the repository, and an ignored one is not."""
+    repo = _repo(tmp_path)
+    _ = (repo / ".git" / "info" / "exclude").write_text("ci.log\n", encoding="utf-8")
+    _ = (repo / "ci.log").write_text("a sweep's log\n", encoding="utf-8")
+    (repo / "sub").mkdir()
+    _ = (repo / "sub" / "stray.txt").write_text("stray\n", encoding="utf-8")
+    assert untracked_files(repo) == [RelPath("sub/stray.txt")]
+
+
+@pytest.mark.process(_GIT_ANSWERS)
+def test_a_file_name_that_is_not_utf_8_is_listed_as_itself(tmp_path: Path) -> None:
+    """A name's bytes are its own: one outside UTF-8 is listed, never a decoding error."""
+    repo = _repo(tmp_path)
+    name = os.fsdecode(b"caf\xe9")
+    (repo / name).touch()
+    assert untracked_files(repo) == [RelPath(name)]
+    assert worktree_tree(repo) is None
+
+
+@pytest.mark.process(_GIT_ANSWERS)
+def test_a_nested_repository_is_listed_as_its_directory_and_a_plain_one_by_its_files(
+    tmp_path: Path,
+) -> None:
+    """Git ends an entry with ``/`` only for a repository inside the checkout."""
+    repo = _repo(tmp_path)
+    _ = git(repo, "init", "-q", "inner")
+    _ = (repo / "inner" / "b.txt").write_text("b\n", encoding="utf-8")
+    (repo / "plain").mkdir()
+    _ = (repo / "plain" / "x.txt").write_text("x\n", encoding="utf-8")
+    assert untracked_files(repo) == [RelPath("inner/"), RelPath("plain/x.txt")]
+
+
+@pytest.mark.process(_GIT_ANSWERS)
+def test_a_directory_git_holds_no_repository_for_lists_no_untracked_files(tmp_path: Path) -> None:
+    """Where git cannot list, the answer is None, never an empty list."""
+    assert untracked_files(tmp_path) is None
 
 
 @pytest.mark.process(

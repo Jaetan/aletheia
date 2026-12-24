@@ -135,6 +135,11 @@ def reply_refusal(path: ReplyPath, expected: Expectation, arrival: Arrival) -> P
     return ProtocolError(f"{where}: expected {expected}, got {arrival}")
 
 
+def no_results() -> ProtocolError:
+    """Build the refusal of a ``property_batch`` reply whose ``results`` are missing."""
+    return reply_refusal(at(REPLY_ROOT, "results"), ARRAY, _NOTHING)
+
+
 def field_word[W: LiteralString](
     obj: ReplyFields, path: ReplyPath, key: LiteralString, *expected: W
 ) -> W:

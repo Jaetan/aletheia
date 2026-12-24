@@ -34,12 +34,12 @@ _NO_EXPORTS = Prose("the arm has no exports to check the guide against")
 
 def symbols_named(text: Prose) -> set[Prose]:
     """Return every ``aletheia_<name>`` token ``text`` spells, in prose or in a code span."""
-    return {Prose(match) for match in _NAMED.findall(text)}
+    return {Prose(match[0]) for match in _NAMED.finditer(text)}
 
 
 def symbols_exported(text: Prose) -> set[Prose]:
     """Return the C symbols the shim source ``text`` exports with ``foreign export ccall``."""
-    return {Prose(match) for match in _EXPORTED.findall(text)}
+    return {Prose(match[1]) for match in _EXPORTED.finditer(text)}
 
 
 def findings(

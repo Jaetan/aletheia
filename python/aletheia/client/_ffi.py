@@ -11,7 +11,8 @@ import stat
 import struct
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, NewType
+from types import ModuleType
+from typing import TYPE_CHECKING, Literal, NewType, TypeGuard
 
 from aletheia.client._helpers.reply_shape import (
     OBJECT,
@@ -30,8 +31,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from fractions import Fraction
 
+    from aletheia.client._entries import AletheiaLibrary, Pointer
     from aletheia.client._helpers.reply_shape import ReplyFields
-    from aletheia.common_types import AllocatedBytes
+    from aletheia.common_types import AllocatedBytes, Microseconds
 
 # The reply of a kernel entry that answers in JSON, as the bytes it returned.
 KernelResponse = NewType("KernelResponse", bytes)
@@ -43,7 +45,7 @@ _JSON_TEXT = Expectation("JSON text")
 KernelString = NewType("KernelString", int)
 
 
-def free_kernel_string(lib: ctypes.CDLL, address: KernelString | None) -> None:
+def free_kernel_string(lib: AletheiaLibrary, address: KernelString | None) -> None:
     """Free a string the library allocated, passing its address as a pointer whatever is declared.
 
     A bare Python ``int`` crosses an entry declared without ``argtypes`` as a
@@ -131,13 +133,13 @@ class RTSState:
     its own (:func:`start_runtime`) takes none.
     """
 
-    lib: ctypes.CDLL | None = None
+    lib: AletheiaLibrary | None = None
     refcount: int = 0
     initialized: bool = False
     cores: int = 0
 
     @classmethod
-    def acquire(cls, lib: ctypes.CDLL, rts_cores: int | None = None) -> None:
+    def acquire(cls, lib: AletheiaLibrary, rts_cores: int | None = None) -> None:
         """Take a backend's reference to the runtime, starting it on ``lib`` if nothing has.
 
         Args:
@@ -181,13 +183,19 @@ EntrySymbol = NewType("EntrySymbol", str)
 # built once; each entry bound through it sets its own result type ``T``.
 _NO_ARGUMENTS = ctypes.CFUNCTYPE(None)
 
+# The members of :class:`AletheiaLibrary` bound through that prototype.
+type NoArgumentEntry = Literal[
+    "aletheia_abi_version", "aletheia_init", "aletheia_allocated_bytes", "rts_processors"
+]
+
 
 def _bind_no_argument_entry(
     lib: ctypes.CDLL,
     symbol: EntrySymbol,
     restype: type[ctypes.c_uint32 | ctypes.c_uint64 | ctypes.c_void_p],
+    attribute: NoArgumentEntry,
 ) -> None:
-    """Bind ``symbol`` as ``restype symbol(void)``, what ``lib``'s attribute of that name calls.
+    """Bind ``symbol`` as ``restype symbol(void)``, what ``lib``'s ``attribute`` calls.
 
     Raises:
         AttributeError: ``lib`` exports no ``symbol``.
@@ -195,17 +203,15 @@ def _bind_no_argument_entry(
     """
     entry = _NO_ARGUMENTS((symbol, lib))
     entry.restype = restype
-    setattr(lib, symbol, entry)
+    setattr(lib, attribute, entry)
 
 
-def available_cores(lib: ctypes.CDLL) -> CoreCount:
+def available_cores(lib: AletheiaLibrary) -> CoreCount:
     """Return the CPUs the process may use, as the GHC runtime of ``lib`` counts them."""
-    _bind_no_argument_entry(lib, EntrySymbol(RTS_PROCESSORS_SYMBOL), ctypes.c_uint32)
-    cpus: CoreCount = getattr(lib, RTS_PROCESSORS_SYMBOL)()
-    return cpus
+    return lib.rts_processors()
 
 
-def start_runtime_on(lib: ctypes.CDLL, cores: int | None) -> None:
+def start_runtime_on(lib: AletheiaLibrary, cores: int | None) -> None:
     """Start the GHC runtime on ``lib`` with ``cores`` capabilities, unless it runs.
 
     The one start every route takes, :func:`start_runtime` and a backend's
@@ -254,17 +260,8 @@ def rts_arguments(cores: CoreCount, override: RuntimeOverride) -> list[RuntimeAr
     return [RuntimeArgument(word) for word in words]
 
 
-def _start(lib: ctypes.CDLL, cores: CoreCount) -> None:
+def _start(lib: AletheiaLibrary, cores: CoreCount) -> None:
     """Call the runtime's start entry with :func:`rts_arguments` on the override variable."""
-    # hs_init_with_rtsopts honours every flag whatever the library's link-time
-    # -rtsopts level (which has no effect for a native shared library), so a
-    # caller can pass a profiling flag through ALETHEIA_RTS_OPTS.
-    init_fn = getattr(lib, RTS_INIT_SYMBOL)
-    init_fn.argtypes = [
-        ctypes.POINTER(ctypes.c_int),
-        ctypes.POINTER(ctypes.POINTER(ctypes.c_char_p)),
-    ]
-    init_fn.restype = None
     override = os.environb.get(os.fsencode(RTS_OVERRIDE_ENV), b"")
     args = rts_arguments(cores, RuntimeOverride(override))
     argc = ctypes.c_int(len(args))
@@ -273,20 +270,17 @@ def _start(lib: ctypes.CDLL, cores: CoreCount) -> None:
     # handed a null in place of a word or of argv.
     argv = (ctypes.c_char_p * len(args))(*(bytes(word) for word in args))
     argv_ptr = ctypes.pointer(ctypes.c_char_p.from_buffer(argv))
-    init_fn(ctypes.byref(argc), ctypes.byref(argv_ptr))
+    lib.hs_init_with_rtsopts(ctypes.byref(argc), ctypes.byref(argv_ptr))
 
 
-def open_library(lib_path: Path | None) -> ctypes.CDLL:
+def open_library(lib_path: Path | None) -> AletheiaLibrary:
     """Open ``libaletheia-ffi.so`` at ``lib_path``, or where :func:`find_ffi_library` finds it.
 
     The ABI version is checked before any entry is configured, so a library laid
     out for another version runs nothing.
     """
     path = lib_path if lib_path is not None else find_ffi_library()
-    lib = ctypes.CDLL(str(path))
-    check_abi_version(lib)
-    configure_ffi_signatures(lib)
-    return lib
+    return configure_ffi_signatures(ctypes.CDLL(str(path)))
 
 
 def start_runtime(cores: int, *, lib_path: Path | None = None) -> None:
@@ -320,7 +314,8 @@ def start_runtime(cores: int, *, lib_path: Path | None = None) -> None:
     Raises:
         ValidationError: ``cores`` is outside 1 to the CPUs the process may use.
         FileNotFoundError: ``lib_path`` is ``None`` and no library is found.
-        FFIError: the library implements another ABI version.
+        FFIError: the library implements another ABI version, or the install
+            config names no library path.
 
     """
     start_runtime_on(open_library(lib_path), cores)
@@ -336,7 +331,7 @@ def hs_initialized() -> bool:
     return RTSState.initialized
 
 
-def started_library(reading: Prose) -> ctypes.CDLL:
+def started_library(reading: Prose) -> AletheiaLibrary:
     """Return the library the runtime started on, or refuse while it is down.
 
     The renderer and the decimal parser call the kernel through it, so they read
@@ -369,31 +364,44 @@ def allocated_bytes() -> AllocatedBytes | None:
     lib = RTSState.lib
     if lib is None:
         return None
-    count: AllocatedBytes = lib.aletheia_allocated_bytes()
-    return count
+    return lib.aletheia_allocated_bytes()
 
+
+# The version of the structures and signatures a library or a binding lays out.
+AbiVersion = NewType("AbiVersion", int)
 
 # ``ALETHEIA_ABI_VERSION``: the version of the structures and signatures this
 # binding lays out, which ``test_ffi_abi_version.py`` holds to the header's.
-ABI_VERSION = 4
+ABI_VERSION = AbiVersion(4)
 
 
-def check_abi_version(lib: ctypes.CDLL) -> None:
-    """Refuse a library whose ABI version is not this binding's.
+def check_abi_version(lib: ctypes.CDLL) -> AletheiaLibrary:
+    """Refuse a library whose ABI version is not this binding's, else return its typed view.
 
     Called before any other entry is resolved and before the GHC runtime
     starts, so a library laid out for another version runs nothing.  A library
     older than the version export lacks the symbol and is refused for that.
     """
     try:
-        _bind_no_argument_entry(lib, EntrySymbol("aletheia_abi_version"), ctypes.c_uint32)
+        _bind_no_argument_entry(
+            lib, EntrySymbol("aletheia_abi_version"), ctypes.c_uint32, "aletheia_abi_version"
+        )
     except AttributeError as exc:
         msg = "the library has no aletheia_abi_version: it predates the versioned ABI"
         raise FFIError(msg) from exc
-    found: int = lib.aletheia_abi_version()
-    if found != ABI_VERSION:
-        msg = f"the library implements ABI version {found}, and this binding needs {ABI_VERSION}"
-        raise FFIError(msg)
+    if _implements(lib, ABI_VERSION):
+        return lib
+    msg = (
+        f"the library implements ABI version {lib.aletheia_abi_version()}, "
+        f"and this binding needs {ABI_VERSION}"
+    )
+    raise FFIError(msg)
+
+
+def _implements(lib: ctypes.CDLL, version: AbiVersion) -> TypeGuard[AletheiaLibrary]:
+    """Answer whether ``lib`` implements ABI ``version``, which is what types its entries."""
+    implemented: list[AbiVersion] = [lib.aletheia_abi_version()]
+    return implemented == [version]
 
 
 class AletheiaText(ctypes.Structure):  # pylint: disable=too-few-public-methods
@@ -429,15 +437,24 @@ class AletheiaFrame(ctypes.Structure):  # pylint: disable=too-few-public-methods
 class AletheiaUint128(ctypes.Structure):  # pylint: disable=too-few-public-methods
     """``struct aletheia_uint128``: an unsigned 128-bit number, ``lo + hi * 2**64``."""
 
+    lo: Word
+    hi: Word
     _fields_ = (
         ("lo", ctypes.c_uint64),
         ("hi", ctypes.c_uint64),
     )
 
 
+# The sign byte of ``struct aletheia_rational``.
+SignByte = NewType("SignByte", int)
+
+
 class AletheiaRational(ctypes.Structure):  # pylint: disable=too-few-public-methods
     """``struct aletheia_rational``: numerator / denominator, negated when negative is not 0."""
 
+    numerator: AletheiaUint128
+    denominator: AletheiaUint128
+    negative: SignByte
     _fields_ = (
         ("numerator", AletheiaUint128),
         ("denominator", AletheiaUint128),
@@ -521,9 +538,16 @@ class AletheiaSignalValues(ctypes.Structure):  # pylint: disable=too-few-public-
     )
 
 
+# The bytes a binary result holds.
+BufferSize = NewType("BufferSize", int)
+
+
 class AletheiaBuffer(ctypes.Structure):  # pylint: disable=too-few-public-methods
     """``struct aletheia_buffer``: a binary result and its error message."""
 
+    data: Pointer[ctypes.c_uint8]
+    err: KernelString | None
+    size: BufferSize
     _fields_ = (
         ("data", ctypes.POINTER(ctypes.c_uint8)),
         # A raw address, not ``c_char_p``, so the string can be freed after reading.
@@ -535,6 +559,8 @@ class AletheiaBuffer(ctypes.Structure):  # pylint: disable=too-few-public-method
 class AletheiaDecimal(ctypes.Structure):  # pylint: disable=too-few-public-methods
     """``struct aletheia_decimal``: a parsed decimal, or the error the parser set."""
 
+    value: AletheiaRational
+    err: KernelString | None
     _fields_ = (
         ("value", AletheiaRational),
         # A raw address, not ``c_char_p``, so the string can be freed after reading.
@@ -545,6 +571,8 @@ class AletheiaDecimal(ctypes.Structure):  # pylint: disable=too-few-public-metho
 class AletheiaTimeBound(ctypes.Structure):  # pylint: disable=too-few-public-methods
     """``struct aletheia_time_bound``: a parsed time bound, or the error the kernel set."""
 
+    microseconds: Microseconds
+    err: KernelString | None
     _fields_ = (
         ("microseconds", ctypes.c_uint64),
         # A raw address, not ``c_char_p``, so the string can be freed after reading.
@@ -555,6 +583,7 @@ class AletheiaTimeBound(ctypes.Structure):  # pylint: disable=too-few-public-met
 class AletheiaPropertyCheck(ctypes.Structure):  # pylint: disable=too-few-public-methods
     """``struct aletheia_property_check``: the error the kernel set on refusing a property."""
 
+    err: KernelString | None
     _fields_ = (
         # A raw address, not ``c_char_p``, so the string can be freed after reading.
         ("err", ctypes.c_void_p),
@@ -564,7 +593,7 @@ class AletheiaPropertyCheck(ctypes.Structure):  # pylint: disable=too-few-public
 type EntryOut = AletheiaBuffer | AletheiaDecimal | AletheiaTimeBound | AletheiaPropertyCheck
 
 
-def take_error_envelope(lib: ctypes.CDLL, out: EntryOut, missing: Prose) -> ReplyFields:
+def take_error_envelope(lib: AletheiaLibrary, out: EntryOut, missing: Prose) -> ReplyFields:
     """Read and free the error envelope a failed entry left in *out*.
 
     A failure without one is a wire fault, raised as :class:`ProtocolError`
@@ -580,16 +609,31 @@ def take_error_envelope(lib: ctypes.CDLL, out: EntryOut, missing: Prose) -> Repl
         free_kernel_string(lib, err)
 
 
-def configure_ffi_signatures(lib: ctypes.CDLL) -> None:
-    """Configure ``argtypes``/``restype`` for every Aletheia FFI entry point.
+def configure_ffi_signatures(lib: ctypes.CDLL) -> AletheiaLibrary:
+    """Check ``lib``'s ABI version, set every entry's ``argtypes``/``restype``, return its view.
 
     The entries taking no argument are bound through the prototype they share.
-    Called once after the shared library is loaded.  Split out of
-    ``AletheiaClient.__enter__`` so the client module stays focused on
-    protocol flow rather than ctypes boilerplate.
+    Called once after the shared library is loaded.
     """
+    entries = check_abi_version(lib)
+
+    # The runtime's start entry and its count of CPUs.  hs_init_with_rtsopts
+    # honours every flag whatever the library's link-time -rtsopts level (which
+    # has no effect for a native shared library), so a caller can pass a
+    # profiling flag through ALETHEIA_RTS_OPTS.
+    start = lib[RTS_INIT_SYMBOL]
+    start.argtypes = [
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_char_p)),
+    ]
+    start.restype = None
+    setattr(lib, RTS_INIT_SYMBOL, start)
+    _bind_no_argument_entry(
+        lib, EntrySymbol(RTS_PROCESSORS_SYMBOL), ctypes.c_uint32, "rts_processors"
+    )
+
     # Core lifecycle + JSON command endpoint
-    _bind_no_argument_entry(lib, EntrySymbol("aletheia_init"), ctypes.c_void_p)
+    _bind_no_argument_entry(lib, EntrySymbol("aletheia_init"), ctypes.c_void_p, "aletheia_init")
     lib.aletheia_process.argtypes = [ctypes.c_void_p, ctypes.POINTER(AletheiaText)]
     lib.aletheia_process.restype = ctypes.c_void_p
     lib.aletheia_free_str.argtypes = [ctypes.c_void_p]
@@ -674,7 +718,10 @@ def configure_ffi_signatures(lib: ctypes.CDLL) -> None:
     # The bytes the runtime has allocated since it started, read after a
     # collection.  It needs the runtime started, so :func:`allocated_bytes`
     # calls it only on the library :class:`RTSState` latched.
-    _bind_no_argument_entry(lib, EntrySymbol("aletheia_allocated_bytes"), ctypes.c_uint64)
+    _bind_no_argument_entry(
+        lib, EntrySymbol("aletheia_allocated_bytes"), ctypes.c_uint64, "aletheia_allocated_bytes"
+    )
+    return entries
 
 
 def _validate_lib_path(p: Path, source: str) -> None:
@@ -711,6 +758,19 @@ def _validate_lib_path(p: Path, source: str) -> None:
         )
 
 
+def _installed_library(config: ModuleType) -> Path:
+    """Return the path the install config names, or refuse a config that names none."""
+    match config:
+        case ModuleType(LIBRARY_PATH=Path() as lib_path):
+            return lib_path
+        case _:
+            msg = (
+                "aletheia._install_config names no library path. "
+                "Write it again with: cabal run shake -- install"
+            )
+            raise FFIError(msg)
+
+
 def find_ffi_library() -> Path:
     """Locate the libaletheia-ffi.so shared library.
 
@@ -733,6 +793,7 @@ def find_ffi_library() -> Path:
     Raises:
         FileNotFoundError: If library not found
         PermissionError: A resolved path is a symlink or group/world-writable
+        FFIError: The install config names no library path
 
     """
     # Check ALETHEIA_LIB environment variable (Docker, custom deployments).
@@ -757,8 +818,7 @@ def find_ffi_library() -> Path:
     # _install_config.py is generated at install time and may not exist;
     # importlib.import_module lets us handle that without a top-level import.
     try:
-        _install_config = importlib.import_module("aletheia._install_config")
-        lib_path: Path = _install_config.LIBRARY_PATH
+        lib_path = _installed_library(importlib.import_module("aletheia._install_config"))
         if lib_path.exists():
             _validate_lib_path(lib_path, "install config")
             return lib_path

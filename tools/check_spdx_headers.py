@@ -283,6 +283,12 @@ def _scan(
     return offenders, mismatched, fixed
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    apply: bool
+
+
 def main() -> int:
     """Check (or, with ``--apply``, repair) SPDX headers across the source tree."""
     parser = argparse.ArgumentParser(description="SPDX license-header gate.")
@@ -291,7 +297,7 @@ def main() -> int:
         action="store_true",
         help="insert or repair headers in place (default: report only)",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(namespace=_Options())
     repo_root = git_toplevel()
 
     year_error = _license_year_error(repo_root)

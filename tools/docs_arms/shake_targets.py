@@ -38,12 +38,12 @@ _COMMANDS_UNCHECKED = Prose("the shake commands it keeps are unchecked")
 
 def phony_targets(text: Prose) -> set[GateName]:
     """Return every phony target the build program's source ``text`` defines."""
-    return {GateName(name) for name in _PHONY.findall(text)}
+    return {GateName(phony[1]) for phony in _PHONY.finditer(text)}
 
 
 def named_targets(text: Prose) -> set[GateName]:
     """Return every target a ``cabal run shake`` command of ``text`` names, fences included."""
-    return {GateName(name) for name in _INVOCATION.findall(text)}
+    return {GateName(command[1]) for command in _INVOCATION.finditer(text)}
 
 
 def findings(

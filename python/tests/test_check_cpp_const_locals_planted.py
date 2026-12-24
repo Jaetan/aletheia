@@ -237,7 +237,7 @@ def test_the_real_query_and_compiler_find_exactly_the_planted_const_locals(
     script = tmp_path / "gate.query"
     _ = script.write_text(gate.QUERY, encoding="utf-8")
     output = query_unit(tmp_path, LOCALS_TREE, script, planted.unit)
-    printed = {path for path, _ in _BOUND.findall(output)}
+    printed = {bound[1] for bound in _BOUND.finditer(output)}
     assert str(tmp_path / "cpp/vendor/planted_vendor.hpp") not in printed
     assert str(tmp_path / "cpp/tests/../vendor/planted_relative.hpp") in printed
     found = scan(tmp_path, [planted.unit], [output])

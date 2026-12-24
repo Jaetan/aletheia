@@ -14,6 +14,7 @@ answers is the gate's own run in the mutation lane.
 from __future__ import annotations
 
 import collections
+import functools
 import importlib
 import json
 import logging
@@ -31,7 +32,7 @@ from tools.check_mutmut_witness import STATUSES, check
 from aletheia.common_types import ExitStatus, Prose
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from types import ModuleType
 
     from tools.mutation_witness import MutantName
@@ -204,9 +205,9 @@ _LISTING = Prose("collect_source_file_mutation_data")
 
 # What the stand-in listing gives: each mutant's file data, name and exit, and
 # every file's data by path.
-type _ListedMutant = tuple[SimpleNamespace, MutantName, ExitStatus | None]
+type _ListedMutant = tuple[_SourceData, MutantName, ExitStatus | None]
 type _Listed = list[_ListedMutant]
-type _ByPath = dict[Prose, SimpleNamespace]
+type _ByPath = dict[Prose, _SourceData]
 
 # How the stand-in run and listing behave: as pinned, or with one fact of the deal moved.
 type _ListingMove = Literal["as pinned", "called otherwise", "names", "checked only", "absent"]
@@ -230,27 +231,45 @@ class _Release:
     log: Prose = _LOG
 
 
+@dataclass
+class _SourceData:
+    """Stand in for ``SourceFileMutationData``, writing its ``.meta`` as ``release`` does."""
+
+    release: _Release
+    saved: list[_SourceData]
+    path: Prose = field(kw_only=True)
+    exit_code_by_key: dict[MutantName, ExitStatus | None] = field(init=False, default_factory=dict)
+
+    def save(self) -> None:
+        """Write the file's ``.meta``, and keep this data for the listing."""
+        meta = Path("mutants") / f"{self.path}{self.release.suffix}"
+        text = json.dumps({self.release.key: self.exit_code_by_key})
+        _ = meta.write_text(text, encoding="utf-8")
+        self.saved.append(self)
+
+
+def _unprinted(line: Prose, *, force_output: bool = False) -> None:
+    """Stand where mutmut prints its status line, which the gate puts its own printer over."""
+    pytest.fail(f"mutmut's own printer was given {line!r}, force_output={force_output}")
+
+
+@dataclass
+class _Stats:
+    """mutmut's ``stats`` module: its table of exits, and the printer its summary is given to."""
+
+    status_by_exit_code: dict[ExitStatus | None, Prose]
+    print_status: Callable[..., None] = _unprinted
+    print_stats: Callable[..., None] = _unprinted
+
+
 def _stand_ins(
     release: _Release, listing_move: _ListingMove = "as pinned"
-) -> dict[Prose, SimpleNamespace]:
+) -> dict[Prose, SimpleNamespace | _Stats]:
     """Return mutmut's six modules as ``release`` and ``listing_move`` behave, by their names."""
-    stats = SimpleNamespace(status_by_exit_code=release.table, print_status=None)
-    saved: list[SimpleNamespace] = []
+    stats = _Stats(release.table)
+    saved: list[_SourceData] = []
 
-    def source_data(*, path: Prose) -> SimpleNamespace:
-        """Stand in for ``SourceFileMutationData``, writing its ``.meta`` as ``release`` does."""
-        data = SimpleNamespace(exit_code_by_key={})
-
-        def save() -> None:
-            meta = Path("mutants") / f"{path}{release.suffix}"
-            text = json.dumps({release.key: data.exit_code_by_key})
-            _ = meta.write_text(text, encoding="utf-8")
-            saved.append(data)
-
-        data.save = save
-        return data
-
-    def print_stats(by_path: dict[Prose, SimpleNamespace], *, force_output: bool = False) -> None:
+    def print_stats(by_path: _ByPath, *, force_output: bool = False) -> None:
         counts = collections.Counter(
             str(release.table[code])
             for data in by_path.values()
@@ -294,7 +313,9 @@ def _stand_ins(
             PytestRunner=SimpleNamespace(run_tests=run_tests)
         ),
         Prose("mutmut.stats"): stats,
-        Prose("mutmut.mutation.data"): SimpleNamespace(SourceFileMutationData=source_data),
+        Prose("mutmut.mutation.data"): SimpleNamespace(
+            SourceFileMutationData=functools.partial(_SourceData, release, saved)
+        ),
         Prose("mutmut.configuration"): SimpleNamespace(config=lambda: config),
         Prose("mutmut.utils.logging_utils"): SimpleNamespace(setup_file_logging=setup_file_logging),
         Prose("mutmut.__main__"): main,
@@ -312,24 +333,70 @@ def _mutmut_logger() -> Iterator[logging.Logger]:
         handler.close()
 
 
+# How the gate ends a refusal of the counts it read off mutmut's line.
+_NOT_THE_COUNTS = "not MutmutCounts(killed=1, survived=1, timeouts=1, skipped=1)"
+
+
 @pytest.mark.parametrize(
-    ("release", "refusal"),
+    ("release", "refusals"),
     [
-        (_Release(), None),
-        (_Release(parameter="mutant"), "the witness cannot install on PytestRunner.run_tests"),
+        (_Release(), []),
+        (
+            _Release(parameter="mutant"),
+            [
+                f"the witness cannot install on PytestRunner.run_tests: {_renamed!r} takes no"
+                + " mutant_name: no mutant's run could be told"
+            ],
+        ),
         (
             _Release(table={**_TABLE, ExitStatus(33): Prose("skipped")}),
-            "mutmut files exit 33 as 'skipped', not 'no tests'",
+            [
+                "mutmut files exit 33 as 'skipped', not 'no tests'",
+                "the lane reads MutmutCounts(killed=1, survived=1, timeouts=1, skipped=0) off"
+                + " mutmut's line '6/7  🎉 1 🫥 0  ⏰ 1  🤔 0  🙁 1  🔇 2  🧙 1', "
+                + _NOT_THE_COUNTS,
+            ],
         ),
-        (_Release(key=Prose("exit_codes")), "the lane cannot read mutmut's own .meta: KeyError"),
-        (_Release(suffix=Prose(".data")), "mutmut's .meta files name 0 of the 7 mutants"),
-        (_Release(line=Prose("7 judged, 1 killed")), "mutmut printed no count to hold its .meta"),
+        (
+            _Release(key=Prose("exit_codes")),
+            [
+                "the lane cannot read mutmut's own .meta: DocumentShapeError("
+                + "'<scratch>/mutants/m.py.meta: exit_code_by_key is not a mapping')"
+            ],
+        ),
+        (
+            _Release(suffix=Prose(".data")),
+            [
+                "the lane refuses mutmut's own .meta and line: mutmut's .meta files name 0 of the"
+                + " 7 mutants its summary counts, so the witness's tally was held to no run of"
+                + " the others"
+            ],
+        ),
+        (
+            _Release(line=Prose("7 judged, 1 killed")),
+            [
+                "the lane reads MutmutCounts(killed=0, survived=0, timeouts=0, skipped=0) off"
+                + f" mutmut's line '7 judged, 1 killed', {_NOT_THE_COUNTS}",
+                "the lane refuses mutmut's own .meta and line: mutmut printed no count to hold its"
+                + " .meta files to, so no run was checked",
+            ],
+        ),
         (
             _Release(line=Prose("6/7  🎉 4 🫥 0  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0")),
-            "the lane reads MutmutCounts(killed=4, survived=0, timeout=0, skipped=0)",
+            [
+                "the lane reads MutmutCounts(killed=4, survived=0, timeouts=0, skipped=0) off"
+                + " mutmut's line '6/7  🎉 4 🫥 0  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0', "
+                + _NOT_THE_COUNTS
+            ],
         ),
-        (_Release(log_to_file=False), "mutmut no longer reads log_to_file"),
-        (_Release(log=Prose("elsewhere/mutmut.log")), "mutmut's file log is not mutants/mutmut"),
+        (
+            _Release(log_to_file=False),
+            ["mutmut no longer reads log_to_file, so the lane's log is off"],
+        ),
+        (
+            _Release(log=Prose("elsewhere/mutmut.log")),
+            ["mutmut's file log is not mutants/mutmut-debug.log, where the lane keeps it"],
+        ),
     ],
     ids=[
         "as pinned",
@@ -348,26 +415,36 @@ def test_each_fact_a_release_could_move_is_refused_by_name(
     tmp_path: Path,
     mutmut_logger: logging.Logger,
     release: _Release,
-    refusal: Prose | None,
+    refusals: list[Prose],
 ) -> None:
     """Against mutmut as pinned nothing is refused; each fact moved alone is refused, named."""
     _ = mutmut_logger
     monkeypatch.setattr(check_mutmut_witness, "import_module", _stand_ins(release).__getitem__)
     monkeypatch.chdir(tmp_path)
     found = check_mutmut_witness.facts_refused(tmp_path)
-    if refusal is None:
-        assert found == []
-    else:
-        assert any(refusal in line for line in found), found
+    assert [line.replace(str(tmp_path), "<scratch>") for line in found] == refusals
 
 
 @pytest.mark.parametrize(
     ("listing_move", "refusal"),
     [
-        ("called otherwise", "mutmut's run does not look collect_source_file_mutation_data up"),
-        ("absent", "mutmut has no collect_source_file_mutation_data for a shard's deal"),
-        ("names", "mutmut's listing no longer gives each mutant's data, name and exit"),
-        ("checked only", "the first shard of two is dealt"),
+        (
+            "called otherwise",
+            "mutmut's run does not look collect_source_file_mutation_data up in its module: no"
+            + " shard is dealt",
+        ),
+        ("absent", "mutmut has no collect_source_file_mutation_data for a shard's deal to wrap"),
+        (
+            "names",
+            "mutmut's listing no longer gives each mutant's data, name and exit:"
+            + " ValueError('too many values to unpack (expected 3)')",
+        ),
+        (
+            "checked only",
+            "the first shard of two is dealt ['m.x_f__mutmut_1', 'm.x_f__mutmut_3',"
+            + " 'm.x_f__mutmut_5'] of mutmut's listing, not ['m.x_f__mutmut_1',"
+            + " 'm.x_f__mutmut_3', 'm.x_f__mutmut_5', 'm.x_f__mutmut_7']",
+        ),
     ],
 )
 def test_each_fact_the_deal_rests_on_is_refused_by_name(
@@ -382,9 +459,7 @@ def test_each_fact_the_deal_rests_on_is_refused_by_name(
     stand_ins = _stand_ins(_Release(), listing_move)
     monkeypatch.setattr(check_mutmut_witness, "import_module", stand_ins.__getitem__)
     monkeypatch.chdir(tmp_path)
-    found = check_mutmut_witness.facts_refused(tmp_path)
-    assert len(found) == 1, found
-    assert found[0][: len(refusal)] == refusal, found
+    assert check_mutmut_witness.facts_refused(tmp_path) == [refusal]
 
 
 def test_a_lane_check_passing_a_short_tally_is_refused(

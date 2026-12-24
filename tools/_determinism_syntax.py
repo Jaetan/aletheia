@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 from typing import NewType
 
+from tools._common import BindingName
 from tools._ratchet import CanonicalText
 
 # A test file's text as read.
@@ -25,9 +26,8 @@ SiteCount = NewType("SiteCount", int)
 DottedName = NewType("DottedName", str)
 # A name an import binds in a test.
 BoundName = NewType("BoundName", str)
-# A binding's name, and a word the gate's wide net finds, its whitespace removed
-# so ``wait (`` and ``wait(`` are one.
-BindingName = NewType("BindingName", str)
+# A word the gate's wide net finds, its whitespace removed so ``wait (`` and
+# ``wait(`` are one.
 NetWord = NewType("NetWord", str)
 GO, PYTHON, CPP, RUST = (BindingName(name) for name in ("go", "python", "cpp", "rust"))
 

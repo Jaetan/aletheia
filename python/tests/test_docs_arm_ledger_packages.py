@@ -568,7 +568,7 @@ def test_a_pyproject_that_is_not_toml_is_a_finding(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "heading", [CPP_LAYER, GO_LAYER, RUST_LAYER, PYTHON_LAYER, BUILD_TIME], ids=lambda h: h
+    "heading", [CPP_LAYER, GO_LAYER, RUST_LAYER, PYTHON_LAYER, BUILD_TIME], ids=str
 )
 def test_a_ledger_section_the_guide_lacks_is_a_finding(tmp_path: Path, heading: Prose) -> None:
     """A guide without one ledger section has that section's finding in place of its table's."""
@@ -582,9 +582,7 @@ def test_a_guide_lacking_both_python_sections_names_the_runtime_one(tmp_path: Pa
     assert _run(repo) == [Prose(f"{GUIDE}: has no {PYTHON_LAYER} section")]
 
 
-@pytest.mark.parametrize(
-    "manifest", [CMAKE, GO_WORK, GO_MOD, GO_EXCEL_MOD, PYPROJECT], ids=lambda rel: rel
-)
+@pytest.mark.parametrize("manifest", [CMAKE, GO_WORK, GO_MOD, GO_EXCEL_MOD, PYPROJECT], ids=str)
 def test_an_untracked_manifest_is_a_finding(tmp_path: Path, manifest: RelPath) -> None:
     """A manifest git does not track is absent from a checkout, so its table is unchecked."""
     assert _run(_repo(tmp_path), untracked={manifest}) == [
@@ -592,9 +590,7 @@ def test_an_untracked_manifest_is_a_finding(tmp_path: Path, manifest: RelPath) -
     ]
 
 
-@pytest.mark.parametrize(
-    "manifest", [CMAKE, GO_WORK, GO_MOD, GO_EXCEL_MOD, PYPROJECT], ids=lambda rel: rel
-)
+@pytest.mark.parametrize("manifest", [CMAKE, GO_WORK, GO_MOD, GO_EXCEL_MOD, PYPROJECT], ids=str)
 def test_a_tracked_manifest_the_work_tree_lacks_is_a_finding(
     tmp_path: Path, manifest: RelPath
 ) -> None:

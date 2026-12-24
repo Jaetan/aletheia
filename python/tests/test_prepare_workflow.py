@@ -14,7 +14,7 @@ GitHub, so the wiring is held here.
 from __future__ import annotations
 
 import shlex
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 import pytest
 from _workflows import (
@@ -205,15 +205,14 @@ class _ScopedWorkflow(NamedTuple):
     runs_everything: Callable[[], bool]
 
 
-@pytest.mark.parametrize(
-    "scoped",
-    [
-        _ScopedWorkflow(RelPath("pr-heavy-lanes.yml"), _every_binding_is_swept),
-        _ScopedWorkflow(RelPath("pr-build-lanes.yml"), _every_binding_is_covered),
-        _ScopedWorkflow(RelPath("benchmark.yml"), _the_benchmark_measures),
-    ],
-    ids=lambda scoped: scoped.file,
-)
+_SCOPED: Final = [
+    _ScopedWorkflow(RelPath("pr-heavy-lanes.yml"), _every_binding_is_swept),
+    _ScopedWorkflow(RelPath("pr-build-lanes.yml"), _every_binding_is_covered),
+    _ScopedWorkflow(RelPath("benchmark.yml"), _the_benchmark_measures),
+]
+
+
+@pytest.mark.parametrize("scoped", _SCOPED, ids=[scoped.file for scoped in _SCOPED])
 def test_a_change_to_a_scoped_workflow_or_to_one_it_calls_runs_every_lane(
     monkeypatch: pytest.MonkeyPatch, scoped: _ScopedWorkflow
 ) -> None:

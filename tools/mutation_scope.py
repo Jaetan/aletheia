@@ -30,9 +30,9 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
-from tools._common import write_workflow_line
+from tools._common import BindingName, write_workflow_line
 from tools._progress import reporting
 from tools.mutation_run import REPO_ROOT, RUNNERS, bindings_in_scope
 from tools.pin_scope import PinGate, gate_runs
@@ -64,6 +64,13 @@ def _bindings() -> list[str]:
     return [name for name, _skip_var, _runner in RUNNERS]
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    binding: BindingName
+    pin_gate: PinGate | None
+
+
 def main(argv: list[str] | None = None) -> int:
     """Write this lane's sweep decision where its workflow steps read it."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -79,9 +86,8 @@ def main(argv: list[str] | None = None) -> int:
         choices=list(PinGate),
         help="the one gate this lane runs, which decides with the binding whether it has work",
     )
-    args = parser.parse_args(argv)
-    binding = str(args.binding)
-    gate = cast("PinGate | None", args.pin_gate)
+    args = parser.parse_args(argv, namespace=_Options())
+    binding, gate = args.binding, args.pin_gate
 
     sweeps = lane_sweeps(binding, REPO_ROOT)
     _ = sys.stderr.write(

@@ -266,7 +266,7 @@ def condition_is_counted(condition: str, body: str) -> bool:
     """
     return any(
         steps_variable(condition, name) or steps_variable(body, name)
-        for name in set(_IDENT.findall(condition))
+        for name in {ident[0] for ident in _IDENT.finditer(condition)}
     )
 
 

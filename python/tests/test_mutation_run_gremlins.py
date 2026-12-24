@@ -33,6 +33,7 @@ from _scratch_copies import install as install_copies
 
 from tools import mutation_run
 from tools._common import EnvName, EnvValue, RelPath
+from tools._documents import table
 from tools.mutation_go import (
     GO_CENSUS,
     GO_CONFIG,
@@ -594,7 +595,7 @@ def test_a_survivor_traded_for_another_fails_the_lane(
     monkeypatch.setattr(mutation_run, "short_sha", _a_commit)
     assert mutation_run.main() == 1
     summary = json.loads((base / "abc1234" / "summary.json").read_text(encoding="utf-8"))
-    assert summary["drift"]["go"] == {
+    assert table(summary, "drift", "go") == {
         "status": "regression",
         "observed_survivors": 1,
         "baseline_survivors": 1,

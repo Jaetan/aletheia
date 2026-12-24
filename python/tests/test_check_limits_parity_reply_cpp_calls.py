@@ -38,36 +38,32 @@ _OUTSIDE = "compares a word outside the dispatches CPP_REPLY_TEXT names"
 # The conditions read_signal is planted with on its name, each on a line of its
 # own: those the gate counts, then those it passes over.
 _COUNTED = tuple(
-    map(
-        CppText,
-        (
-            'name.find("holds") != std::string::npos',
-            'name.contains("holds")',
-            'std::string_view{name}.find("holds") != std::string_view::npos',
-            'std::string_view{name}.contains("holds")',
-            'name.find("-", 1) != std::string::npos',
-            "name.ends_with(name)",
-            'std::operator==(std::string_view{name}, "holds")',
-            'std::operator!=(std::optional<std::string>{name}, "holds")',
-        ),
+    CppText(call)
+    for call in (
+        'name.find("holds") != std::string::npos',
+        'name.contains("holds")',
+        'std::string_view{name}.find("holds") != std::string_view::npos',
+        'std::string_view{name}.contains("holds")',
+        'name.find("-", 1) != std::string::npos',
+        "name.ends_with(name)",
+        'std::operator==(std::string_view{name}, "holds")',
+        'std::operator!=(std::optional<std::string>{name}, "holds")',
     )
 )
 _PASSED = tuple(
-    map(
-        CppText,
-        (
-            'name.starts_with("-")',
-            'name.ends_with("a-b")',
-            'name.compare("-") == 0',
-            'name.find("-") != std::string::npos',
-            'name.contains("-")',
-            'j.contains("holds")',
-            'j.find("holds") != j.end()',
-            'name.find_first_of("ab") != std::string::npos',
-            'name.find_last_of("ab") != std::string::npos',
-            'name.find_first_not_of("ab") != std::string::npos',
-            'name.find_last_not_of("ab") != std::string::npos',
-        ),
+    CppText(call)
+    for call in (
+        'name.starts_with("-")',
+        'name.ends_with("a-b")',
+        'name.compare("-") == 0',
+        'name.find("-") != std::string::npos',
+        'name.contains("-")',
+        'j.contains("holds")',
+        'j.find("holds") != j.end()',
+        'name.find_first_of("ab") != std::string::npos',
+        'name.find_last_of("ab") != std::string::npos',
+        'name.find_first_not_of("ab") != std::string::npos',
+        'name.find_last_not_of("ab") != std::string::npos',
     )
 )
 

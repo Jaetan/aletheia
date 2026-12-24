@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Literal
 
 import pytest
 
+from aletheia import FFIError
 from aletheia.client._ffi import find_ffi_library
 from aletheia.common_types import Prose
 
@@ -143,10 +144,11 @@ class TestSearchWithoutALETHEIALib:
         return tmp_path
 
     @staticmethod
-    def _install(monkeypatch: pytest.MonkeyPatch, library: Path) -> None:
-        """Stand in for the generated install config, naming ``library``."""
+    def _install(monkeypatch: pytest.MonkeyPatch, library: Path | Prose | None) -> None:
+        """Stand in for the generated install config, naming ``library`` unless it is None."""
         config = types.ModuleType("aletheia._install_config")
-        vars(config)["LIBRARY_PATH"] = library
+        if library is not None:
+            vars(config)["LIBRARY_PATH"] = library
         monkeypatch.setitem(sys.modules, "aletheia._install_config", config)
 
     def test_install_config_path_is_returned(
@@ -157,6 +159,20 @@ class TestSearchWithoutALETHEIALib:
         _plant(checkout / "build" / "libaletheia-ffi.so")
         self._install(monkeypatch, library)
         assert find_ffi_library() == library
+
+    @pytest.mark.parametrize("named", [None, Prose("libaletheia-ffi.so")])
+    def test_install_config_naming_no_path_refused(
+        self, checkout: Path, monkeypatch: pytest.MonkeyPatch, named: Prose | None
+    ) -> None:
+        """A config without a path is refused, though the build directory holds a library."""
+        _plant(checkout / "build" / "libaletheia-ffi.so")
+        self._install(monkeypatch, named)
+        with pytest.raises(FFIError) as refused:
+            find_ffi_library()
+        assert str(refused.value) == (
+            "aletheia._install_config names no library path. "
+            "Write it again with: cabal run shake -- install"
+        )
 
     def test_install_config_symlink_refused(
         self, checkout: Path, monkeypatch: pytest.MonkeyPatch

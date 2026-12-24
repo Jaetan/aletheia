@@ -319,7 +319,7 @@ def declared_names(text: SourceLine) -> tuple[Name, ...]:
         ):
             end = index
             break
-    words = re.findall(r"[A-Za-z_]\w*", rest[:end])
+    words = [word[0] for word in re.finditer(r"[A-Za-z_]\w*", rest[:end])]
     return (Name(words[-1]),) if len(words) >= _TYPE_AND_NAME else ()
 
 
@@ -660,6 +660,12 @@ def report(found: list[Candidate], reads: list[Site], recorded: RatchetRows) -> 
     return ExitStatus(0)
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    jobs: WorkerCount
+
+
 def main() -> ExitStatus:
     """List the candidates, compile them as const, and judge; 0 when clean, 1 otherwise."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -669,7 +675,7 @@ def main() -> ExitStatus:
         default=os.process_cpu_count() or 1,
         help="files compiled at once (default: the CPUs this process may use)",
     )
-    jobs = cast("WorkerCount", parser.parse_args().jobs)
+    jobs = parser.parse_args(namespace=_Options()).jobs
     if jobs < 1:
         parser.error("--jobs takes a positive count")
     queried = query_tree(LOCALS_TREE, QUERY)

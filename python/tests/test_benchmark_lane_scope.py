@@ -19,12 +19,14 @@ and the question asked once, before anything it gates.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 import pytest
 import yaml
+from _loaded_tools import ModuleName, loaded_tools
 from _processes import CommandWord
 
 from tools import _branch_diff, benchmark_scope
@@ -176,6 +178,8 @@ _MEASURED: tuple[tuple[RelPath, ...], ...] = (
     (RelPath("tools/benchmark_instructions.py"),),
     (RelPath("tools/benchmark_scope.py"),),
     (RelPath("tools/mutation_run.py"),),
+    (RelPath("tools/_branch_diff.py"),),
+    (RelPath("tools/_documents.py"),),
     (RelPath(".github/workflows/benchmark.yml"),),
 )
 
@@ -188,6 +192,32 @@ def test_a_branch_that_can_move_no_measurement_measures_nothing(
     monkeypatch.delenv("ALETHEIA_MUTATION_NO_DIFF_SCOPE", raising=False)
     _diff_naming(monkeypatch, changed)
     assert not benchmark_scope.lane_measures(tmp_path)
+
+
+def _measuring_programs() -> list[ModuleName]:
+    """Return the tools a leg runs where its diff can move a measurement."""
+    gated = "\n".join(step.get("run", "") for step in _steps() if _reads_the_scope(step))
+    return [ModuleName(found[1]) for found in re.finditer(r"-m (tools\.\w+)", gated)]
+
+
+@pytest.mark.process(
+    "a fresh interpreter binds only what the programs import; this one holds every test's imports"
+)
+def test_a_branch_that_changes_a_module_a_measuring_program_loads_measures(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The lane's paths cover each module its programs run on, read from what they import."""
+    monkeypatch.delenv("ALETHEIA_MUTATION_NO_DIFF_SCOPE", raising=False)
+    programs = _measuring_programs()
+    assert ModuleName("tools.benchmark_gate") in programs
+    loaded = loaded_tools(*programs)
+    assert RelPath("tools/benchmark_gate.py") in loaded
+    unmeasured: list[RelPath] = []
+    for module in loaded:
+        _diff_naming(monkeypatch, (module,))
+        if not benchmark_scope.lane_measures(tmp_path):
+            unmeasured.append(module)
+    assert not unmeasured
 
 
 @pytest.mark.parametrize("changed", _MEASURED)

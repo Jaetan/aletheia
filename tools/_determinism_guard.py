@@ -90,10 +90,11 @@ from aletheia.common_types import CoreCount, Prose
 
 if TYPE_CHECKING:
     import contextvars
-    import ctypes
     from collections.abc import Callable, Generator, Iterable, Iterator
 
     from _typeshed import FileDescriptorLike
+
+    from aletheia.client._entries import AletheiaLibrary
 
 Seconds = NewType("Seconds", float)
 Nanoseconds = NewType("Nanoseconds", int)
@@ -397,10 +398,13 @@ _CORES_MARK = MarkName("runtime_cores")
 def _marked_reason(item: pytest.Item, mark: MarkName) -> Prose | None:
     """Return the reason ``item``'s ``mark`` gives, or None for no mark or no reason."""
     marker = item.get_closest_marker(mark)
-    if marker is None or marker.kwargs or len(marker.args) != 1:
+    if marker is None or marker.kwargs:
         return None
-    reason = marker.args[0]
-    return Prose(reason) if isinstance(reason, str) and reason.strip() else None
+    match marker.args:
+        case (str() as reason,) if reason.strip():
+            return Prose(reason)
+        case _:
+            return None
 
 
 def _relies_on_a_starting_fixture(running: _Running) -> bool:
@@ -454,7 +458,7 @@ def _hold_cores(cores: CoreCount) -> None:
     running.cores.used = True
 
 
-def _start(lib: ctypes.CDLL, cores: int | None) -> None:
+def _start(lib: AletheiaLibrary, cores: int | None) -> None:
     # No count asks the one running, which the suite starts on the default.  A
     # runtime an earlier test left up, hidden from this one, is held as not yet
     # started, then shown, so the start finds it up rather than starting GHC again.
@@ -483,6 +487,15 @@ def _show_runtime() -> None:
     _HIDING.undo()
 
 
+def _asking(request: pytest.FixtureRequest) -> Prose:
+    """Name the test ``request`` is made for by its node id."""
+    match request:
+        case pytest.FixtureRequest(node=pytest.Item(nodeid=nodeid)):
+            return Prose(nodeid)
+        case _:
+            return Prose(repr(request))
+
+
 @pytest.fixture(autouse=True)
 def own_runtime(request: pytest.FixtureRequest) -> Iterator[None]:
     """Hide a runtime no backend holds from a test not asking for it; fail one left held."""
@@ -498,7 +511,7 @@ def own_runtime(request: pytest.FixtureRequest) -> Iterator[None]:
     if RTSState.refcount > held:
         left = RTSState.refcount - held
         pytest.fail(
-            f"{request.node.nodeid} ended holding {left} more runtime references than it"
+            f"{_asking(request)} ended holding {left} more runtime references than it"
             + f" started with: {_RUNTIME_RULE}"
         )
 
@@ -593,7 +606,7 @@ def pytest_sessionfinish() -> None:
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_protocol(item: pytest.Item) -> Generator[None]:
     """Hold a test's process starts and core counts to its marks, first fixture to last."""
-    fixtures = frozenset(FixtureName(name) for name in getattr(item, "fixturenames", ()))
+    fixtures: frozenset[FixtureName] = frozenset(getattr(item, "fixturenames", ()))
     scopes = frozenset(Prose(node.nodeid) for node in item.iter_parents())
     _RUNNING.append(
         _Running(

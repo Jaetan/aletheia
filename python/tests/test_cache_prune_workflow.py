@@ -82,7 +82,7 @@ def test_the_run_invokes_the_prune_module_with_apply_on_both_paths() -> None:
 
 def test_the_module_the_run_names_exists() -> None:
     """A rename of the tool is caught here rather than on the schedule."""
-    assert importlib.import_module(_MODULE).main is not None
+    assert callable(vars(importlib.import_module(_MODULE)).get("main"))
 
 
 def test_the_prune_step_carries_the_token_the_repository_and_the_closed_request() -> None:

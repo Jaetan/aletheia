@@ -264,6 +264,13 @@ def _synthesize_mismatch(work_dir: Path) -> Builds:
     return LibraryDigest("0" * 64), LibraryDigest("0" * 64), LibraryDigest("f" * 64)
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    keep_artifacts: bool
+    test_fail: bool
+
+
 def main() -> int:
     """Run the gate: parse args, perform the three builds, compare, report."""
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n", maxsplit=1)[0])
@@ -282,7 +289,7 @@ def main() -> int:
             "exists to exercise the failure path in seconds."
         ),
     )
-    args = ap.parse_args()
+    args = ap.parse_args(namespace=_Options())
 
     repo_root = _git_root()
     if not (repo_root / "Shakefile.hs").is_file():

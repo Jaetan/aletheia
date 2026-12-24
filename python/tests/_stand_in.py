@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import fcntl
 import os
 import shutil
@@ -12,15 +13,20 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, NewType
+from typing import TYPE_CHECKING, NamedTuple, NewType, Protocol, cast
 
 import pytest
+from _c_entries import configured_library
 from _processes import CommandWord, ProcessId
+
+from aletheia.client._entries import AletheiaLibrary
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from tools._determinism_guard import ProcessBytes
+
+    from aletheia.client._entries import SessionAddress
 
 # A tool's name, as the lane looks it up on the search path.
 ToolName = NewType("ToolName", str)
@@ -58,6 +64,61 @@ def stand_in_kernel(name: StandInName) -> Path:
     path = built / "stand-ins" / f"{name}.so"
     assert path.exists(), f"stand-in {path} not built; run 'cabal run shake -- build'"
     return path
+
+
+# A count the recording stand-in keeps.
+Count = NewType("Count", int)
+
+# The count of the words the runtime's start entry was handed, as the recording stand-in read them.
+ArgumentCount = NewType("ArgumentCount", int)
+
+# The recording stand-in's record of the words the runtime's start entry was handed, one per line.
+RecordedArguments = NewType("RecordedArguments", bytes)
+
+_RECORDING = StandInName("recording_kernel")
+
+
+class RecordingKernel(AletheiaLibrary, Protocol):
+    """The recording stand-in: the library's entries, and what it kept of their calls."""
+
+    def aletheia_test_rts_argc(self) -> ArgumentCount:
+        """Return the count of words the runtime's start entry was last handed."""
+        ...
+
+    def aletheia_test_rts_arguments(self) -> RecordedArguments | None:
+        """Return the words the runtime's start entry was last handed, one per line."""
+        ...
+
+    def aletheia_test_last_closed(self) -> SessionAddress | None:
+        """Return the state the last close was handed."""
+        ...
+
+    def aletheia_test_free_count(self) -> Count:
+        """Return the strings ``aletheia_free_str`` has freed, a NULL freeing nothing."""
+        ...
+
+    def aletheia_test_buffer_free_count(self) -> Count:
+        """Return the buffers ``aletheia_free_buf`` has freed, a NULL freeing nothing."""
+        ...
+
+
+def recording_kernel() -> RecordingKernel:
+    """Open the recording stand-in, bound as the binding binds a library, to read what it kept.
+
+    The stand-in keeps its record for the process, so this handle reads what
+    the calls through every other handle on the same file left there.
+    """
+    return as_recording(configured_library(stand_in_kernel(_RECORDING)))
+
+
+def as_recording(lib: ctypes.CDLL) -> RecordingKernel:
+    """Bind the test entries of a handle on the recording stand-in, to read what it kept."""
+    lib.aletheia_test_rts_argc.restype = ctypes.c_int
+    lib.aletheia_test_rts_arguments.restype = ctypes.c_char_p
+    lib.aletheia_test_last_closed.restype = ctypes.c_void_p
+    lib.aletheia_test_free_count.restype = ctypes.c_int
+    lib.aletheia_test_buffer_free_count.restype = ctypes.c_int
+    return cast("RecordingKernel", lib)
 
 
 def keeping[**P, R](entry: Callable[P, R]) -> tuple[Callable[P, R], list[R]]:

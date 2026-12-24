@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, NewType
 from _dbc_helpers import FrameNumber, dbc, extract_fd, message, signal
 
 from aletheia import AletheiaClient, FFIBackend
+from aletheia.client._ffi import KernelResponse, parse_json_object
 from aletheia.limits import MAX_RATIONAL_COMPONENT_MAGNITUDE
 from aletheia.types import DLCCode, ParseDBCCommand, dump_json
 
@@ -55,8 +56,10 @@ def _json_entry_refuses_big(big_dbc: DBCDefinition, data: FramePayload) -> None:
     backend = FFIBackend()
     state = backend.init()
     try:
-        loaded = json.loads(backend.process(state, dump_json(command).encode()))
-        assert loaded["status"] == "success", loaded
+        loaded = parse_json_object(
+            KernelResponse(backend.process(state, dump_json(command).encode()))
+        )
+        assert loaded.get("status") == "success", loaded
         reply = json.loads(
             backend.extract_signals_binary(
                 state, can_id=0x100, extended=False, dlc=DLCCode(8), data=data

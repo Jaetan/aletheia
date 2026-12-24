@@ -20,13 +20,14 @@ import pytest
 from tools import mutation_run
 from tools._common import RelPath
 from tools.mutation_report import KillRoute, MutantCount, MutationReport, Observed
+from tools.mutation_run import MutmutCounts
+
+from aletheia.common_types import Prose
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from tools.mutation_report import Baseline, BindingSpec, DriftEntry, DriftStatus, RouteCensus
-
-    from aletheia.common_types import Prose
 
 _ROUTES: RouteCensus = {
     KillRoute("test"): MutantCount(7),
@@ -57,6 +58,44 @@ def _drift(
     observed = Observed(timeouts=0, generated=generated, routes=routes, mutated_files=files)
     rep = MutationReport("cpp", "mull", 8, survived, "", observed=observed)
     return mutation_run.drift_for(rep, {"cpp": binding})
+
+
+@pytest.mark.parametrize(
+    ("log", "tally", "total"),
+    [
+        # The run overwrites its progress line in place, so a log holds every state it went through.
+        (
+            Prose("⠴ 1/9  🎉 1 🫥 0  ⏰ 0  🤔 0  🙁 0\n⠴ 9/9  🎉 4 🫥 3  ⏰ 1  🤔 5  🙁 2\n"),
+            MutmutCounts(killed=4, survived=2, timeouts=1, skipped=3),
+            MutantCount(10),
+        ),
+        # Without that line, the listing gives each mutant that was not killed.
+        (
+            Prose("a.x__mutmut_1: survived\na.x__mutmut_2: timeout\na.x__mutmut_3: timeout\n"),
+            MutmutCounts(killed=0, survived=1, timeouts=2, skipped=0),
+            MutantCount(3),
+        ),
+        (
+            Prose("a.x__mutmut_1: timeout\n"),
+            MutmutCounts(killed=0, survived=0, timeouts=1, skipped=0),
+            MutantCount(1),
+        ),
+        (
+            Prose("5/8 mutants killed\n"),
+            MutmutCounts(killed=5, survived=3, timeouts=0, skipped=0),
+            MutantCount(8),
+        ),
+        (Prose(""), MutmutCounts(killed=0, survived=0, timeouts=0, skipped=0), MutantCount(0)),
+    ],
+    ids=["summary", "listing", "timeouts alone", "older line", "nothing"],
+)
+def test_a_run_s_tally_is_read_from_what_it_printed(
+    log: Prose, tally: MutmutCounts, total: MutantCount
+) -> None:
+    """Each count comes from its own place, and the total is their sum."""
+    counts = mutation_run.parse_mutmut(log)
+    assert counts == tally
+    assert counts.total == total
 
 
 def test_a_run_that_matches_the_record_passes() -> None:

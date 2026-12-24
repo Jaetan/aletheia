@@ -205,6 +205,7 @@ reportUnknownMemberType = "error"
 reportUnknownArgumentType = "error"
 reportUnknownVariableType = "error"
 reportExplicitAny = "error"  # Force explicit structure definitions instead of Any
+reportAny = "error"  # Refuse every value whose type is Any, wherever it comes from
 reportPrivateUsage = "error"  # Disallow accessing private members
 reportMissingModuleSource = false  # _install_config.py is generated at install time
 reportImplicitStringConcatenation = "error"  # Require explicit + for string concatenation
@@ -252,6 +253,14 @@ extraPaths = ["."]
 root = "../conftest.py"
 extraPaths = [".", "tests", ".."]
 
+# The local type stubs under ``stubs/`` import the types a parsed document is
+# typed with from the repo-root ``tools`` package (the tomllib stub's TOML
+# table), so the repo root is on their path.  Pure import-path resolution, NOT a
+# check relaxation.
+[[tool.basedpyright.executionEnvironments]]
+root = "stubs"
+extraPaths = ["..", "."]
+
 [tool.pylint.main]
 # Match AGENTS.md Python gate: pylint reports no message on ``aletheia/`` /
 # ``tests/`` / ``benchmarks/`` and the repository root's Python (``ROOT_PYTHON``
@@ -294,9 +303,16 @@ evaluation = "max(0, 0 if fatal else 10.0 - (5 * error + warning + refactor + co
 [tool.pylint.format]
 max-line-length = 100
 
+[tool.pylint.design]
+# A program's options are fields of a subclass of argparse.Namespace, which
+# parse_args fills.  Neither class has a public method to count, so pylint
+# leaves too-few-public-methods unasked of a class with that ancestor alone.
+exclude-too-few-public-methods = ['argparse\.Namespace']
+
 [tool.pylint."messages control"]
-# No blanket disables — every suppression in the tree is inline with a
-# per-line justification.  This section exists so pylint picks up the
+# No blanket disables: every suppression in the tree is inline with a
+# per-line justification, and [tool.pylint.design] names the one rule that a
+# whole kind of class cannot meet.  This section exists so pylint picks up the
 # config file (pylint skips the [tool.pylint.main] section for disables).
 disable = []
 
@@ -401,6 +417,7 @@ pytest_add_cli_args = [
     # Infra coverage, not hot-path, so excluding it removes no mutation signal.
     "--ignore=tests/test_check_no_review_marks.py",
     "--ignore=tests/test_check_refused_words.py",
+    "--ignore=tests/test_documents.py",
     "--ignore=tests/test_driven_executor.py",
     "--ignore=tests/test_check_mutation_slices.py",
     # Same shape: these cover the action-pin / workflow-permissions gates and
@@ -627,6 +644,7 @@ pytest_add_cli_args = [
     "--ignore=tests/test_check_cpp_const_locals_planted.py",
     "--ignore=tests/test_check_precise_hints.py",
     "--ignore=tests/test_tools_library_path.py",
+    "--ignore=tests/test_type_checker_settings.py",
     "--ignore=tests/test_ratchet.py",
     "--ignore=tests/test_check_test_determinism.py",
     "--ignore=tests/test_check_test_determinism_net.py",

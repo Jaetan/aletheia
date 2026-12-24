@@ -616,11 +616,17 @@ def cut_refused(version: ReleaseVersion, changelog: Prose, base: Prose) -> bool:
     return True
 
 
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    base: Revision
+
+
 def main() -> ExitStatus:
     """Fail on an entry a record owes and lacks, a correction adding one, a probe or a cut amiss."""
     ap = argparse.ArgumentParser(description=DESCRIPTION)
     _ = ap.add_argument("base", nargs="?", default="main", help="comparison ref (default: main)")
-    base = Revision(str(ap.parse_args().base))
+    base = ap.parse_args(namespace=_Options()).base
 
     top = toplevel(TOOL)
     if top is None:

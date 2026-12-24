@@ -3,7 +3,7 @@
 import pathlib
 from collections.abc import Generator
 from enum import Enum
-from typing import Self
+from typing import Self, TypedDict, Unpack
 
 import pytest
 from markdown_it import MarkdownIt
@@ -13,16 +13,27 @@ class FenceSyntax(Enum):
     default = "default"
     superfences = "superfences"
 
+class _ItemKeywords(TypedDict):
+    name: str
+    test_definition: FenceTestDefinition
+
 class MarkdownInlinePythonItem(pytest.Item):
     test_definition: FenceTestDefinition
     start_line: int
     fixture_request: pytest.FixtureRequest
     @classmethod
-    def from_parent(
-        cls, parent: pytest.Collector, *, name: str, test_definition: FenceTestDefinition
-    ) -> Self: ...
+    def from_parent(cls, parent: pytest.Collector, **kw: Unpack[_ItemKeywords]) -> Self: ...
+    def __init__(
+        self,
+        name: str,
+        parent: MarkdownDocstringCodeModule | MarkdownTextFile,
+        test_definition: FenceTestDefinition,
+    ) -> None: ...
 
 class MarkdownDocstringCodeModule(pytest.Module):
+    def collect(self) -> Generator[MarkdownInlinePythonItem]: ...
+
+class MarkdownTextFile(pytest.File):
     def collect(self) -> Generator[MarkdownInlinePythonItem]: ...
 
 def extract_fence_tests(

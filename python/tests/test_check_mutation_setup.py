@@ -26,8 +26,7 @@ from _gate_exit import stderr_of_exit_2
 from _planted_tree import plant
 
 from tools import check_mutation_setup
-from tools._common import RelPath
-from tools.check_mutation_setup import BindingName
+from tools._common import BindingName, RelPath
 
 from aletheia.common_types import Prose
 

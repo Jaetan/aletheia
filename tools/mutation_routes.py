@@ -15,7 +15,7 @@ from __future__ import annotations
 import contextlib
 import re
 import sqlite3
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, NewType
 
 from aletheia.common_types import ExitStatus
 
@@ -42,7 +42,7 @@ CATCH2_TEST_FAILED = ExitStatus(42)
 # by the next block or rule. A fatal signal inside a test case is reported the
 # same way, with the condition named, and is not the test's own verdict.
 _FAILED_BLOCK = re.compile(
-    r"^\S+:\d+: FAILED:\n(.*?)(?=^\S+:\d+: FAILED:|^-{10,}$|^={10,}$|\Z)",
+    r"^\S+:\d+: FAILED:\n.*?(?=^\S+:\d+: FAILED:|^-{10,}$|^={10,}$|\Z)",
     re.MULTILINE | re.DOTALL,
 )
 _FATAL_CONDITION = "due to a fatal error condition"
@@ -70,6 +70,13 @@ _CHECK_VALUES = re.compile(r"\s*\d.*\Z", re.DOTALL)
 # them: a test's assertion first, since that is the one the suite would give
 # without any instrument.
 KILL_ROUTES: tuple[str, ...] = ("test", "kernel", "check", "fault", "timeout", "survived")
+
+
+# A mutant's id, one of Mull's execution statuses, and what a test binary wrote
+# to a stream, as Mull's SQLite report holds them.
+MutantId = NewType("MutantId", str)
+ExecutionStatus = NewType("ExecutionStatus", int)
+CapturedOutput = NewType("CapturedOutput", str)
 
 
 class MutantRun(NamedTuple):
@@ -101,7 +108,7 @@ def kill_route(run: MutantRun) -> str:
     if run.execution_status in _ROUTE_BY_STATUS:
         return _ROUTE_BY_STATUS[run.execution_status]
     if run.exit_status == CATCH2_TEST_FAILED or any(
-        _FATAL_CONDITION not in block for block in _FAILED_BLOCK.findall(run.stdout)
+        _FATAL_CONDITION not in block[0] for block in _FAILED_BLOCK.finditer(run.stdout)
     ):
         return "test"
     if _KERNEL_ENDED.search(run.stderr):
@@ -127,17 +134,17 @@ class Ending(NamedTuple):
 def lane_endings(sqlite_path: Path) -> dict[str, Ending]:
     """Read each mutant's ending from one leg's SQLite report."""
     with contextlib.closing(sqlite3.connect(sqlite_path)) as conn:
-        rows = conn.execute(
+        rows: list[
+            tuple[
+                MutantId, ExecutionStatus, ExitStatus, CapturedOutput | None, CapturedOutput | None
+            ]
+        ] = conn.execute(
             "SELECT mutant_id, execution_status, exit_status, stdout, stderr FROM mutant"
-        )
-        return {
-            str(mutant_id): _ending(
-                MutantRun(
-                    int(status), ExitStatus(int(exit_status)), str(stdout or ""), str(stderr or "")
-                )
-            )
-            for mutant_id, status, exit_status, stdout, stderr in rows
-        }
+        ).fetchall()
+    return {
+        mutant_id: _ending(MutantRun(status, exit_status, stdout or "", stderr or ""))
+        for mutant_id, status, exit_status, stdout, stderr in rows
+    }
 
 
 def _ending(run: MutantRun) -> Ending:

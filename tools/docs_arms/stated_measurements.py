@@ -587,7 +587,7 @@ def _toolchain_findings(doc: Prose, baselines: dict[RelPath, _Baseline]) -> list
         recorded = sorted({version for version in held if version is not None})
         out.extend(
             Prose(f"states {runtime} {stated}; the baselines record {recorded}")
-            for stated in map(Prose, dict.fromkeys(re.findall(pattern, prose)))
+            for stated in dict.fromkeys(Prose(match[1]) for match in re.finditer(pattern, prose))
             if not recorded or not all(_same_release(stated, version) for version in recorded)
         )
     return out

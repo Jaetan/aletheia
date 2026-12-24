@@ -215,7 +215,8 @@ def _first(run: ShellText, command: CommandWord) -> TextOffset:
 def _script_sources() -> list[SourceFile]:
     """Return the source files the script writes under /etc/apt/sources.list.d/."""
     text = _SCRIPT.read_text(encoding="utf-8")
-    return [SourceFile(name) for name in re.findall(r"tee /etc/apt/sources\.list\.d/(\S+)", text)]
+    written = re.finditer(r"tee /etc/apt/sources\.list\.d/(\S+)", text)
+    return [SourceFile(line[1]) for line in written]
 
 
 def test_no_step_after_the_toolchain_install_refreshes_its_sources() -> None:

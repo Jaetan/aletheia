@@ -86,11 +86,11 @@ def _tables(out: Prose) -> dict[Prose, list[Prose]]:
     A title is the line between two rules of ``=``; the table runs from the
     line after the second rule to the next empty line.
     """
-    lines = list(map(Prose, out.splitlines()))
+    lines = [Prose(line) for line in out.splitlines()]
     tables: dict[Prose, list[Prose]] = {}
     for i, line in enumerate(lines[1:-1], start=1):
         if set(lines[i - 1]) == {"="} and set(lines[i + 1]) == {"="}:
-            end = lines.index("", i + 2)
+            end = lines.index(Prose(""), i + 2)
             tables[line] = lines[i + 2 : end]
     return tables
 
@@ -155,7 +155,7 @@ def test_the_usage_names_the_bindings_and_the_runner_paths() -> None:
         assert re.search(rf"(?<!\w){re.escape(name)}(?!\w)", usage), name
     bindings, modes = "|".join(envelope["languages"]), "|".join(envelope["benchmarks"])
     shape = re.compile(rf"benchmarks/results/(?:\*|{bindings})_(?:{modes})(?:_baseline|\*)?\.json")
-    paths = re.findall(r"\S+\.json", usage)
+    paths = [path[0] for path in re.finditer(r"\S+\.json", usage)]
     assert paths
     assert [path for path in paths if not shape.fullmatch(path)] == []
 

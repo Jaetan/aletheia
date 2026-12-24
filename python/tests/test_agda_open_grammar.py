@@ -312,7 +312,7 @@ def _target_open(form: Form) -> OpenInfo:
     return matches[0]
 
 
-@pytest.mark.parametrize("form", FORMS, ids=lambda f: f.label)
+@pytest.mark.parametrize("form", FORMS, ids=[form.label for form in FORMS])
 def test_classification(form: Form) -> None:
     """find_opens classifies each grammar form's is_open / has_using correctly."""
     target = _target_open(form)
@@ -320,7 +320,7 @@ def test_classification(form: Form) -> None:
     assert target.has_using is form.expect.has_using
 
 
-@pytest.mark.parametrize("form", FORMS, ids=lambda f: f.label)
+@pytest.mark.parametrize("form", FORMS, ids=[form.label for form in FORMS])
 def test_check_names_contribution(form: Form) -> None:
     """open_check_names yields EXACTLY the names each single-open form makes prunable.
 

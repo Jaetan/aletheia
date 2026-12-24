@@ -847,6 +847,26 @@ def build_sbom(
     }
 
 
+# Seconds since the Unix epoch, an image's digest, and a Debian package's version.
+EpochSeconds = NewType("EpochSeconds", int)
+ImageDigest = NewType("ImageDigest", str)
+DebianVersion = NewType("DebianVersion", str)
+
+
+class _Options(argparse.Namespace):
+    """What the command line asks for."""
+
+    repo: Path
+    main_so: Path | None
+    out: Path
+    source_epoch: EpochSeconds | None
+    bindings_dir: Path | None
+    image_id: ImageDigest | None
+    image_base: ImageDigest | None
+    image_libgmp: DebianVersion | None
+    ghc_deps: list[Path]
+
+
 def main() -> int:
     """Parse CLI arguments, build the SBOM, and write it to ``--out``."""
     description = (__doc__ or "").split("\n", maxsplit=1)[0]
@@ -885,13 +905,13 @@ def main() -> int:
         help="Pinned libgmp10 Debian version (e.g. 2:6.2.1+dfsg1-1.1); used with --image-id",
     )
     ap.add_argument("ghc_deps", nargs="*", type=Path, help="GHC runtime .so dependencies")
-    args = ap.parse_args()
+    args = ap.parse_args(namespace=_Options())
 
     image = (
         ImageInfo(
-            image_id=cast("str", args.image_id),
-            base=cast("str | None", args.image_base),
-            libgmp=cast("str | None", args.image_libgmp),
+            image_id=args.image_id,
+            base=args.image_base,
+            libgmp=args.image_libgmp,
         )
         if args.image_id is not None
         else None
@@ -899,23 +919,22 @@ def main() -> int:
 
     try:
         sbom = build_sbom(
-            cast("Path", args.repo).resolve(),
-            [d.resolve() for d in cast("list[Path]", args.ghc_deps)],
-            cast("Path | None", args.main_so),
+            args.repo.resolve(),
+            [d.resolve() for d in args.ghc_deps],
+            args.main_so,
             SbomOptions(
-                source_epoch=cast("int | None", args.source_epoch),
+                source_epoch=args.source_epoch,
                 image=image,
-                bindings_dir=cast("Path | None", args.bindings_dir),
+                bindings_dir=args.bindings_dir,
             ),
         )
     except ManifestError as exc:
         _ = sys.stderr.write(f"sbom-generate: ERROR — {exc}\n")
         return 1
-    out_path = cast("Path", args.out)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    _ = out_path.write_text(json.dumps(sbom, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    sha = sha256_file(out_path)
-    emit(f"sbom-generate: wrote {out_path} ({len(sbom['components'])} components, sha256 {sha})")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    _ = args.out.write_text(json.dumps(sbom, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    sha = sha256_file(args.out)
+    emit(f"sbom-generate: wrote {args.out} ({len(sbom['components'])} components, sha256 {sha})")
     return 0
 
 

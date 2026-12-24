@@ -35,7 +35,15 @@ from _excel_helpers import (
     make_dbc_workbook,
     make_when_then_workbook,
 )
-from _stand_in import StandInName, keeping, stand_in_kernel
+from _stand_in import (
+    ArgumentCount,
+    RecordingKernel,
+    StandInName,
+    as_recording,
+    keeping,
+    recording_kernel,
+    stand_in_kernel,
+)
 
 from aletheia import (
     AletheiaClient,
@@ -332,10 +340,8 @@ _FOUR_ASKED_OF_ONE = [
 ]
 
 
-# A word of the command line the runtime's start entry is handed, and their
-# count, as the recording stand-in read them.
+# A word of the command line the runtime's start entry is handed, as the recording stand-in read it.
 RuntimeArgument = NewType("RuntimeArgument", bytes)
-ArgumentCount = NewType("ArgumentCount", int)
 # The flags a caller appends to the runtime's own through the override variable.
 RtsOptions = NewType("RtsOptions", str)
 
@@ -371,12 +377,19 @@ _COMMAND_LINES = [
 ]
 
 
-def _handed(lib: ctypes.CDLL) -> tuple[ArgumentCount, list[RuntimeArgument]]:
+def _started() -> RecordingKernel:
+    """Return the library the start kept, which is the recording stand-in it was handed."""
+    lib = RTSState.lib
+    assert isinstance(lib, ctypes.CDLL)
+    return as_recording(lib)
+
+
+def _handed(kernel: RecordingKernel) -> tuple[ArgumentCount, list[RuntimeArgument]]:
     """Return the count and the words the recording stand-in's runtime entry was last handed."""
-    arguments = lib.aletheia_test_rts_arguments
-    arguments.restype = ctypes.c_char_p
-    words = [RuntimeArgument(word) for word in arguments().split(b"\n")]
-    return ArgumentCount(lib.aletheia_test_rts_argc()), words
+    recorded = kernel.aletheia_test_rts_arguments()
+    assert recorded is not None
+    words = [RuntimeArgument(word) for word in recorded.split(b"\n")]
+    return kernel.aletheia_test_rts_argc(), words
 
 
 @pytest.mark.usefixtures("unstarted")
@@ -397,8 +410,7 @@ def test_a_start_hands_the_runtime_its_name_then_its_heap_cap_then_the_override(
     else:
         monkeypatch.setenv(_RTS_OVERRIDE, line.override)
     start_runtime(1, lib_path=stand_in_kernel(_RECORDING))
-    assert RTSState.lib is not None
-    assert _handed(RTSState.lib) == (ArgumentCount(len(line.words)), line.words)
+    assert _handed(_started()) == (ArgumentCount(len(line.words)), line.words)
 
 
 @pytest.mark.usefixtures("unstarted")
@@ -410,8 +422,7 @@ def test_a_word_that_is_not_bytes_is_refused_before_the_runtime_starts(
     The runtime reads every word it is handed, so a null in place of one would
     end the process; the start refuses it in Python instead.
     """
-    lib = ctypes.CDLL(str(stand_in_kernel(_RECORDING)))
-    before = _handed(lib)
+    before = _handed(recording_kernel())
 
     def with_a_null(_cores: CoreCount, _override: RuntimeOverride) -> list[RuntimeArgument | None]:
         return [*_OPENING, None, _CLOSING]
@@ -419,7 +430,7 @@ def test_a_word_that_is_not_bytes_is_refused_before_the_runtime_starts(
     monkeypatch.setattr("aletheia.client._ffi.rts_arguments", with_a_null)
     with pytest.raises(TypeError):
         start_runtime(1, lib_path=stand_in_kernel(_RECORDING))
-    assert _handed(lib) == before
+    assert _handed(recording_kernel()) == before
 
 
 # The words every command line opens and closes on: the runtime's name, its
@@ -500,8 +511,7 @@ def test_the_runtime_entry_refuses_an_argument_of_another_type_before_it_runs(
     refused at the call, and the entry keeps the command line the start handed it.
     """
     start_runtime(1, lib_path=stand_in_kernel(_RECORDING))
-    lib = RTSState.lib
-    assert lib is not None
+    lib = _started()
     started = _handed(lib)
     count = ctypes.byref(ctypes.c_int(0))
     words = ctypes.byref(ctypes.POINTER(ctypes.c_char_p)())

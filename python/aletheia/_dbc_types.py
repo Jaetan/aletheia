@@ -537,7 +537,7 @@ def raw_unsigned_signal(name: SignalName, length: BitLength) -> DBCSignalAlways:
         "factor": Fraction(1),
         "offset": Fraction(0),
         "minimum": Fraction(0),
-        "maximum": Fraction(2**length - 1),
+        "maximum": Fraction((1 << length) - 1),
         "unit": "",
         "presence": "always",
     }

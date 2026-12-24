@@ -36,7 +36,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, NewType, NoReturn, TextIO, cast
 
-from aletheia._cli_parser import build_parser
+from aletheia._cli_parser import MuxValueText, Options, build_parser
 from aletheia._time_units import MICROSECONDS_PER_MILLISECOND
 from aletheia.checks_runner import CheckRunResult, Violation, run_checks
 from aletheia.client._client import AletheiaClient
@@ -74,7 +74,6 @@ from aletheia.types import (
 if TYPE_CHECKING:
     # Type-only imports for the lazy helpers below — these are not available
     # at runtime when the corresponding optional dependency is not installed.
-    import argparse
     from collections.abc import Callable
 
     from aletheia.checks import CheckResult
@@ -226,7 +225,7 @@ def format_timestamp(us: int) -> str:
 
 def _load_dbc_with(
     client: AletheiaClient,
-    args: argparse.Namespace,
+    args: Options,
 ) -> tuple[DBCDefinition, list[ValidationIssue]]:
     """Load and kernel-validate a DBC on *client*, returning ``(dbc, warnings)``.
 
@@ -248,8 +247,7 @@ def _load_dbc_with(
     DBC that passed every error check, so ``validate`` needs no second
     kernel pass.
     """
-    dbc_path: str | None = getattr(args, "dbc", None)
-    excel_path: str | None = getattr(args, "excel", None)
+    dbc_path, excel_path = args.dbc, args.excel
 
     if dbc_path is not None:
         p = Path(dbc_path)
@@ -295,10 +293,9 @@ def _parsed(
     return dbc_and_warnings_from_response(response, source)
 
 
-def _load_checks_from_args(args: argparse.Namespace) -> list[CheckResult]:
+def _load_checks_from_args(args: Options) -> list[CheckResult]:
     """Load checks from --checks or --excel flag."""
-    checks_path: str | None = getattr(args, "checks", None)
-    excel_path: str | None = getattr(args, "excel", None)
+    checks_path, excel_path = args.checks, args.excel
 
     results: list[CheckResult] = []
 
@@ -397,12 +394,12 @@ def _print_signals_text(dbc: DBCDefinition) -> None:
     _emit(f"{len(messages)} messages, {total_signals} signals")
 
 
-def _cmd_signals(args: argparse.Namespace) -> int:
+def _cmd_signals(args: Options) -> int:
     """List signals defined in a DBC file."""
     with AletheiaClient() as client:
         dbc, _ = _load_dbc_with(client, args)
 
-    if getattr(args, "json", False):
+    if args.json:
         _emit(dump_json(dbc, indent=2))
     else:
         _print_signals_text(dbc)
@@ -440,13 +437,13 @@ def _print_validation_text(issues: list[ValidationIssue], *, has_errors: bool) -
 
 
 def _emit_validation_result(
-    args: argparse.Namespace,
+    args: Options,
     issues: list[ValidationIssue],
     *,
     has_errors: bool,
 ) -> int:
     """Render a validation outcome (text or ``--json``) and map it to an exit code."""
-    if getattr(args, "json", False):
+    if args.json:
         out = {
             "status": "fail" if has_errors else "pass",
             "has_errors": has_errors,
@@ -460,7 +457,7 @@ def _emit_validation_result(
     return _EXIT_VIOLATIONS if has_errors else _EXIT_OK
 
 
-def _cmd_validate(args: argparse.Namespace) -> int:
+def _cmd_validate(args: Options) -> int:
     """Validate a DBC definition for structural issues.
 
     A DBC whose load step fails kernel validation with a structured issue
@@ -527,11 +524,11 @@ def _print_extract_errors(result: SignalExtractionResult) -> None:
         _emit("Absent: none")
 
 
-def _cmd_extract(args: argparse.Namespace) -> int:
+def _cmd_extract(args: Options) -> int:
     """Decode signals from a single CAN frame."""
     can_id = parse_can_id(args.can_id)
     data = parse_hex_data(args.data)
-    extended: bool = getattr(args, "extended", False)
+    extended = args.extended
 
     with AletheiaClient() as client:
         # The load parses AND loads the session (ReadyToStream), so
@@ -563,7 +560,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             extended=extended,
         )
 
-    if getattr(args, "json", False):
+    if args.json:
         out = {
             "can_id": can_id,
             "extended": extended,
@@ -624,9 +621,9 @@ def _print_violation(index: int, v: Violation) -> None:
     _emit()
 
 
-def _load_defaults(args: argparse.Namespace) -> list[CheckResult]:
+def _load_defaults(args: Options) -> list[CheckResult]:
     """Load default checks from --defaults flag, if provided."""
-    defaults_path: str | None = getattr(args, "defaults", None)
+    defaults_path = args.defaults
     if defaults_path is None:
         return []
     p = Path(defaults_path)
@@ -636,9 +633,9 @@ def _load_defaults(args: argparse.Namespace) -> list[CheckResult]:
     return _lazy_load_yaml_checks()(p)
 
 
-def _cmd_check(args: argparse.Namespace) -> int:
+def _cmd_check(args: Options) -> int:
     """Run LTL checks against a CAN log file."""
-    logfile: str = args.logfile
+    logfile = args.logfile
 
     try:
         # The check loaders read every number through the kernel, which needs
@@ -656,7 +653,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
     unresolved = result.unresolved
     total_frames = result.total_frames
 
-    if getattr(args, "json", False):
+    if args.json:
         if violations:
             status = "violations"
         elif unresolved:
@@ -679,15 +676,15 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
 
 def _print_check_report(
-    args: argparse.Namespace,
+    args: Options,
     result: CheckRunResult,
     checks: list[CheckResult],
     default_checks: list[CheckResult],
     logfile: str,
 ) -> None:
     """Print the human-readable ``check`` header + results block."""
-    dbc_label = getattr(args, "dbc", None) or getattr(args, "excel", None) or "?"
-    checks_label = getattr(args, "checks", None) or getattr(args, "excel", None) or "?"
+    dbc_label = args.dbc or args.excel or "?"
+    checks_label = args.checks or args.excel or "?"
     _emit("Aletheia — CAN Signal Verification")
     _emit()
     _emit(f"DBC:    {dbc_label}")
@@ -706,14 +703,11 @@ def _print_check_report(
 # Subcommand —mux-query
 # ============================================================================
 
-# The text ``--value`` gives, a decimal as the kernel reads one.
-_MuxValueText = NewType("_MuxValueText", str)
-
 # A multiplexor's value: a whole number from 0 to 2^128-1.
 _MultiplexValue = NewType("_MultiplexValue", int)
 
 
-def _read_mux_value(text: _MuxValueText) -> _MultiplexValue:
+def _read_mux_value(text: MuxValueText) -> _MultiplexValue:
     """Read ``--value`` by the kernel's decimal grammar, as the Go and C++ CLIs do.
 
     The runtime is up, a client having started it.  Exits 2 naming the
@@ -732,7 +726,7 @@ def _read_mux_value(text: _MuxValueText) -> _MultiplexValue:
     return _MultiplexValue(number.numerator)
 
 
-def _resolve_mux_message(args: argparse.Namespace, dbc: DBCDefinition) -> DBCMessage:
+def _resolve_mux_message(args: Options, dbc: DBCDefinition) -> DBCMessage:
     """Resolve the target DBC message for ``mux-query`` from positional args.
 
     The positional argument accepts either a numeric CAN ID (hex ``0x100`` or
@@ -740,8 +734,7 @@ def _resolve_mux_message(args: argparse.Namespace, dbc: DBCDefinition) -> DBCMes
     finally a name lookup, so plain hex like ``0x100`` never collides with a
     message that happens to be named ``0x100``.
     """
-    ident: str = args.message
-    extended: bool = getattr(args, "extended", False)
+    ident, extended = args.message, args.extended
 
     try:
         can_id = parse_can_id(ident)
@@ -795,7 +788,7 @@ def _print_mux_selection_text(
         _emit(_format_signal_line(sig))
 
 
-def _cmd_format_dbc(args: argparse.Namespace) -> int:
+def _cmd_format_dbc(args: Options) -> int:
     """Round-trip a DBC through the Agda core and emit the canonical JSON form.
 
     Equivalent to ``AletheiaClient.format_dbc()``: loads the DBC from the
@@ -815,19 +808,17 @@ def _cmd_format_dbc(args: argparse.Namespace) -> int:
     return _EXIT_OK
 
 
-def _cmd_mux_query(args: argparse.Namespace) -> int:
+def _cmd_mux_query(args: Options) -> int:
     """Inspect multiplexor structure of a DBC message."""
     with AletheiaClient() as client:
         dbc, _ = _load_dbc_with(client, args)
     msg = _resolve_mux_message(args, dbc)
 
-    mux_name: str | None = getattr(args, "mux", None)
-    value_text: _MuxValueText | None = getattr(args, "value", None)
-    as_json: bool = getattr(args, "json", False)
+    mux_name = args.mux
 
     # The value is read before it is paired with --mux, so a refused text is
     # named even without --mux.
-    value: int | None = None if value_text is None else _read_mux_value(value_text)
+    value = None if args.value is None else _read_mux_value(args.value)
     if (mux_name is None) != (value is None):
         _die("--mux and --value must be provided together")
 
@@ -838,7 +829,7 @@ def _cmd_mux_query(args: argparse.Namespace) -> int:
                 + f"{msg['name']!r} (have: {', '.join(multiplexor_names(msg)) or 'none'})"
             )
         sigs = signals_for_mux_value(msg, mux_name, value)
-        if as_json:
+        if args.json:
             out = {
                 "message_id": msg["id"],
                 "message_name": msg["name"],
@@ -851,7 +842,7 @@ def _cmd_mux_query(args: argparse.Namespace) -> int:
             _print_mux_selection_text(msg, mux_name, value, sigs)
         return _EXIT_OK
 
-    if as_json:
+    if args.json:
         out = {
             "message_id": msg["id"],
             "message_name": msg["name"],
@@ -876,11 +867,10 @@ def _cmd_mux_query(args: argparse.Namespace) -> int:
     return _EXIT_OK
 
 
-def _cmd_template(args: argparse.Namespace) -> int:
+def _cmd_template(args: Options) -> int:
     """Write a blank Excel workbook, refusing a path that already exists."""
-    path: str = args.path
-    _lazy_create_template()(path)
-    _emit(f"Template written to {path}")
+    _lazy_create_template()(args.path)
+    _emit(f"Template written to {args.path}")
     return _EXIT_OK
 
 
@@ -941,7 +931,7 @@ def main(argv: list[str] | None = None) -> int:
             parser = build_parser()
             if tokens[:1] == ["--"]:
                 parser.error("argument command: invalid choice: '--'")
-            args, extras = parser.parse_known_args(tokens)
+            args, extras = parser.parse_known_args(tokens, Options())
             if "--" in extras and extras.count("--") == tokens.count("--"):
                 extras.remove("--")
             if extras:

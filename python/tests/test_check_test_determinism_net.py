@@ -318,11 +318,35 @@ def test_main_holds_the_tree_and_a_file_under_edit_to_the_dismissals(
     assert _run(spare) == OUT_OF_STEP
     edited = tmp_path / "edited.go"
     _ = edited.write_text("var mu sync.Mutex\n", encoding="utf-8")
-    under_edit = tuple(map(CommandWord, ("--file", str(edited), "--as", "go/aletheia/a_test.go")))
+    under_edit = tuple(
+        CommandWord(word) for word in ("--file", str(edited), "--as", "go/aletheia/a_test.go")
+    )
     assert _run(spare, *under_edit) == CLEAN
     assert _run({}, *under_edit) == OUT_OF_STEP
     _ = (tmp_path / tracked[-1]).write_bytes(b"package x\n\xff\xfe\n")
     assert _run({row: _REASON}) == UNREADABLE
+
+
+def test_main_names_the_paths_that_are_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[Prose]
+) -> None:
+    """--is-test prints each test by its repository path, and exits 1 where no path is one."""
+
+    def _top() -> Path:
+        return tmp_path
+
+    monkeypatch.setattr("tools.check_test_determinism.git_toplevel", _top)
+
+    def _asked(*paths: CommandWord) -> ExitStatus:
+        words = (CommandWord("check_test_determinism"), CommandWord("--is-test"), *paths)
+        monkeypatch.setattr(sys, "argv", list(words))
+        return main()
+
+    source, test = CommandWord("go/aletheia/a.go"), CommandWord("./go/aletheia/a_test.go")
+    assert _asked(source, test) == CLEAN
+    assert capsys.readouterr().out == "go/aletheia/a_test.go\n"
+    assert _asked(source) == OUT_OF_STEP
+    assert not capsys.readouterr().out
 
 
 def test_no_plant_here_is_a_script() -> None:

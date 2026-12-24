@@ -161,9 +161,11 @@ def _run(body: list[ast.stmt], scratch: Path) -> Property:
     """Run the statements and return the property they bind."""
     program = scratch / "example.py"
     _ = program.write_text(ast.unparse(ast.fix_missing_locations(ast.Module(body, []))))
-    built = runpy.run_path(str(program), init_globals={"Signal": Signal})["property"]
-    assert isinstance(built, Property), f"the example builds {type(built).__name__}, not a Property"
-    return built
+    match runpy.run_path(str(program), init_globals={"Signal": Signal}):
+        case {"property": Property() as built}:
+            return built
+        case names:
+            pytest.fail(f"the example builds {names.get('property')!r}, not a Property")
 
 
 def _property_of(source: FenceSource, scratch: Path) -> Property:

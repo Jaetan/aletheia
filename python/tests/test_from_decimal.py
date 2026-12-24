@@ -22,7 +22,6 @@ module brings the GHC runtime up via the shared ``rts_up`` fixture.
 from __future__ import annotations
 
 from fractions import Fraction
-from typing import NewType
 
 import pytest
 from _decimal_cases import (
@@ -45,7 +44,7 @@ from aletheia import (
     ValidationError,
     from_decimal,
 )
-from aletheia.client._ffi import AletheiaDecimal, wire_rational
+from aletheia.client._ffi import AletheiaDecimal, SignByte, wire_rational
 from aletheia.client._helpers.rational import decimal_value
 from aletheia.codes import ErrorCode
 from aletheia.limits import (
@@ -176,12 +175,8 @@ def test_decimal_value_reads_the_answered_rational(value: Fraction) -> None:
 def test_decimal_value_reads_any_sign_byte_but_zero_as_negative() -> None:
     """The header reads any byte but 0 as negative, and so does the binding."""
     rational = wire_rational(Fraction(3, 4))
-    rational.negative = 2
+    rational.negative = SignByte(2)
     assert decimal_value(AletheiaDecimal(value=rational)) == Fraction(-3, 4)
-
-
-# The sign byte of ``struct aletheia_rational``.
-SignByte = NewType("SignByte", int)
 
 
 @pytest.mark.parametrize(
