@@ -34,6 +34,8 @@ from _workflows import (
     workflow_files,
 )
 
+from tools._common import shim_ghc
+
 from aletheia.common_types import Prose
 
 if TYPE_CHECKING:
@@ -69,11 +71,8 @@ GHC_INSTALL = ShellText(
     + "  exit 1\n"
     + "}\n"
 )
-# The GHC every workflow sets up, as its env line spells it, and the GHC the
-# shim's project builds the kernel library with.
+# The GHC every workflow sets up, as its env line spells it.
 GHC_VERSION_LINE = re.compile(r"^\s+GHC_VERSION:\s*'([^']*)'\s*$", re.MULTILINE)
-SHIM_PROJECT = REPO_ROOT / "haskell-shim" / "cabal.project"
-WITH_COMPILER = re.compile(r"^with-compiler:\s*ghc-(\S+)\s*$", re.MULTILINE)
 GHC_DIR = CachePaths("${{ env.GHC_DIR }}")
 GHC_KEY = CacheKey("ghc${{ env.GHC_VERSION }}-noble-v2")
 
@@ -171,15 +170,13 @@ def test_every_workflow_sets_up_the_ghc_the_shims_project_builds_with() -> None:
     The project pins the compiler, so a workflow setting up another builds with
     a GHC it never installed and installs one nothing builds with.
     """
-    pinned = WITH_COMPILER.findall(SHIM_PROJECT.read_text(encoding="utf-8"))
-    assert len(pinned) == 1, pinned
     named = sorted(
         (path.name, line[1])
         for path in workflow_files()
         for line in GHC_VERSION_LINE.finditer(path.read_text(encoding="utf-8"))
     )
     assert named
-    assert {version for _, version in named} == set(pinned), named
+    assert {f"ghc-{version}" for _, version in named} == {shim_ghc()}, named
 
 
 def test_every_workflow_sets_up_one_agda_and_one_standard_library() -> None:

@@ -1118,14 +1118,16 @@ client.end_stream()
 ```
 
 **Parameters** (both functions):
-- `path`: Path to CAN log file (.asc, .blf, .csv, .db, .log, .mf4, .trc)
+- `path`: Path to CAN log file (.asc, .blf, .csv, .db, .log, .mf4, .trc, in any case)
 - `skip_error_frames`: Skip CAN error frames (default `True`)
 - `skip_remote_frames`: Skip remote transmission requests (default `True`)
-- `on_error`: `"skip"` (default) or `"raise"` for corrupt frames
+- `on_error`: what the reader does at a frame the log library reports it cannot read, at one whose time-stamp is no finite number and at one whose byte count no CAN frame has. `"skip"` (default) leaves it out; `"raise"` raises `ValueError` there (`ValidationError` for the byte count), and `ValidationError` when the program's logging turns off the warnings the library reports it with. `"raise"` also refuses with `ValueError`, before the first frame, a log cut short where its format shows the cut, compressed or not: a text log (`.asc`, `.csv`, `.log`, `.trc`) whose last line has no line end, or a `.blf` log whose size is not the size its header records, or whose header the library cannot read. The library reads such a log with wrong or missing frames, or fails with an error of its own. A compressed log is read once more for this check. In both modes, a compressed log whose compressed bytes end before their end marker raises `ValueError`, and so does a `.blf` log the library cannot read, damaged or cut. In both modes too, a `.blf` log whose objects do not chain from its header to its end raises `ValueError` (`the objects of <path> break at byte <n>: the log may be damaged`, n counted in decompressed bytes): in `"skip"` mode only when the log's size is the one its header records, so a cut log gives the frames before its cut. The library skips an object that is not a frame container without a word, so such a log could give no frame. The reader hands the library a `.blf` log in pieces, so a damaged size asks for no more memory than the log holds
 
 **Supported formats**: `.asc`, `.blf`, `.csv`, `.db`, `.log`, `.mf4`, `.trc` (via python-can).
 
 **Compressed files**: Gz-compressed log files (e.g., `.asc.gz`, `.blf.gz`) are supported transparently — the format is detected from the inner extension.
+
+`aletheia.testing.run_checks` reads its log with `on_error="raise"`, and raises `ValueError` (`the log <path> gives no frame to check`) on a log that gives no frame, since a stream of no frame decides nothing about the vehicle.
 
 ---
 

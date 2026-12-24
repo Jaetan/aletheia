@@ -760,7 +760,7 @@ The core package has no runtime dependencies outside the standard library; DBC p
 | pyyaml | `[yaml]` | MIT |
 | openpyxl | `[excel]` | MIT |
 
-Transitive: `et_xmlfile` (MIT, from openpyxl); `packaging` (Apache-2.0 OR BSD-2-Clause), `typing_extensions` (PSF-2.0) and `wrapt` (BSD), from python-can.
+Transitive: `et_xmlfile` (MIT, from openpyxl); `packaging` (Apache-2.0 OR BSD-2-Clause) and `wrapt` (BSD), from python-can.
 
 ### License obligations
 

@@ -470,6 +470,10 @@ def every_runner_has_a_block(bindings: dict[str, object]) -> list[Prose]:
 # to the record's ``generated`` (tools/mutation_go.py, tools/mutation_rust.py).
 _GENERATING_LANES = frozenset({BindingName("go"), BindingName("rust")})
 
+# The lanes whose tool reports the mutants no test reaches, which the runner
+# holds to the record's ``not_covered`` (tools/mutation_run.py).
+_NOT_COVERING_LANES = frozenset({BindingName("go"), BindingName("python")})
+
 
 def every_block_records_its_counts(bindings: dict[str, object]) -> list[Prose]:
     """Hold each measured block to the counts the runner judges a sweep against.
@@ -483,7 +487,11 @@ def every_block_records_its_counts(bindings: dict[str, object]) -> list[Prose]:
         baseline = _baseline(bindings, name)
         if "survivors" not in baseline:
             continue
-        counts = ["total_mutants", *(["generated"] if name in _GENERATING_LANES else [])]
+        counts = [
+            "total_mutants",
+            *(["generated"] if name in _GENERATING_LANES else []),
+            *(["not_covered"] if name in _NOT_COVERING_LANES else []),
+        ]
         failures += [
             Prose(
                 f"[{name}/baseline] records its survivors and no {count} count, so the "

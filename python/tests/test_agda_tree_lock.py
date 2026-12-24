@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2025 Nicolas Pelletier
 # SPDX-License-Identifier: BSD-2-Clause
-"""The repo-wide Agda lock in ``tools/_common.py``: refuse by default, queue on request."""
+"""The repo-wide Agda lock in ``tools/_agda_lock.py``: refuse by default, queue on request."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, NewType
 import pytest
 from _processes import pid_no_process_holds
 
-from tools import _common
+from tools import _agda_lock
 
 from aletheia.common_types import Prose
 
@@ -32,7 +32,7 @@ def _held_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> int:
     process would.
     """
     path = tmp_path / ".agda-tree.lock"
-    monkeypatch.setattr(_common, "_agda_lock_path", lambda: path)
+    monkeypatch.setattr(_agda_lock, "_agda_lock_path", lambda: path)
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
     fcntl.flock(fd, fcntl.LOCK_EX)
     _ = os.write(fd, b"4242\n")
@@ -41,7 +41,7 @@ def _held_lock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> int:
 
 def test_a_held_lock_is_refused_by_default(held_lock: int) -> None:
     """Without ``wait`` a contended acquisition exits with a message naming the holder."""
-    with pytest.raises(SystemExit) as refused, _common.agda_tree_lock():
+    with pytest.raises(SystemExit) as refused, _agda_lock.agda_tree_lock():
         pytest.fail("the lock was acquired while held")
     assert "pid 4242" in str(refused.value.code)
     os.close(held_lock)
@@ -77,7 +77,7 @@ def test_a_held_lock_is_waited_for_on_request(
         steps.append(Step("waiter acquired"))
 
     monkeypatch.setattr(fcntl, "flock", flock)
-    with _common.agda_tree_lock(wait=True):
+    with _agda_lock.agda_tree_lock(wait=True):
         steps.append(Step("inside"))
     assert steps == ["try refused", "holder released", "waiter acquired", "inside"]
     assert "waiting for .agda-tree.lock, held by another Agda tool (" in queued[0]
@@ -99,13 +99,13 @@ def test_a_held_lock_is_never_called_stale(
     writing its pid.  The refusal says so rather than inviting a delete.
     """
     path = tmp_path / ".agda-tree.lock"
-    monkeypatch.setattr(_common, "_agda_lock_path", lambda: path)
+    monkeypatch.setattr(_agda_lock, "_agda_lock_path", lambda: path)
     pid = pid_no_process_holds()
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
     fcntl.flock(fd, fcntl.LOCK_EX)
     _ = os.write(fd, written.format(pid=pid).encode())
     try:
-        with pytest.raises(SystemExit) as refused, _common.agda_tree_lock():
+        with pytest.raises(SystemExit) as refused, _agda_lock.agda_tree_lock():
             pytest.fail("the lock was acquired while held")
         message = str(refused.value.code)
         assert "stale" not in message

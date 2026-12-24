@@ -31,15 +31,7 @@ from tools._common import EnvName, EnvValue, RelPath
 from tools._documents import DocumentText, ItemPlace
 from tools.mutation_cpp import elements_counts, run_cpp, union_slices
 from tools.mutation_cpp_census import BOOL_CALL_MUTATOR, SCALAR_CALL_MUTATOR
-from tools.mutation_cpp_elements import (
-    ColumnNumber,
-    LineNumber,
-    MullPath,
-    MutantId,
-    MutatorName,
-    SourceLine,
-    read_elements,
-)
+from tools.mutation_cpp_elements import ColumnNumber, MullPath, MutantId, read_elements
 from tools.mutation_cpp_legs import (
     CPP_LEGS_ENV,
     CPP_MERGE_STAGE,
@@ -51,7 +43,7 @@ from tools.mutation_cpp_legs import (
 from tools.mutation_cpp_pointer_calls import POINTER_CALL_MUTATOR
 from tools.mutation_cpp_runs import CPP_LEG_RUNS_SUFFIX, CPP_RUNS_REPORT
 from tools.mutation_cpp_slices import CPP_SLICES, SuiteRuns
-from tools.mutation_report import MutantCount
+from tools.mutation_report import LineNumber, MutantCount, MutatorName, SourceLine
 from tools.mutation_routes import MULL_TIMEDOUT
 
 from aletheia.common_types import Prose
@@ -246,7 +238,7 @@ def _fake_sweeps(
     # the census is the fixture's; the refusal it exists for has its own test.
     monkeypatch.setattr(mutation_cpp, "recorded_total_mutants", _fixture_census)
     # The fixture's files are not the repository's.
-    monkeypatch.setattr(mutation_cpp, "_repo_line", _null_reading_line)
+    monkeypatch.setattr(mutation_cpp, "repo_line", _null_reading_line)
     # The weights' drift line is computed over the fixture's file, not the tree's.
     monkeypatch.setattr(mutation_cpp_runs, "slice_domain", _fixture_domain)
 
@@ -651,7 +643,7 @@ def test_the_lane_refuses_a_pointer_call_on_a_message_line(
     """
     _download(tmp_path / "legs", *sliced_legs())
     _fake_sweeps(monkeypatch, [])
-    monkeypatch.setattr(mutation_cpp, "_repo_line", _message_line)
+    monkeypatch.setattr(mutation_cpp, "repo_line", _message_line)
     _stage(monkeypatch, CPP_MERGE_STAGE if run == "merge" else None)
     monkeypatch.setenv(CPP_LEGS_ENV, str(tmp_path / "legs"))
     out = tmp_path / "out"
@@ -678,7 +670,7 @@ def test_every_census_rule_broken_is_a_line_of_the_error(
     reports are written all the same.
     """
     _fake_sweeps(monkeypatch, [], broken=True)
-    monkeypatch.setattr(mutation_cpp, "_repo_line", _message_line)
+    monkeypatch.setattr(mutation_cpp, "repo_line", _message_line)
     _stage(monkeypatch, None)
     report = run_cpp(tmp_path)
     site = f"cpp/src/a.cpp:1:{_column_of(_BOOL_CALL)}"

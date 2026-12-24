@@ -22,20 +22,25 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 from unittest.mock import Mock
 
 import pytest
+from _pytest_child import child_session, reported
+from _repo_root import REPO_ROOT
 
 from tools import mutation_witness
-from tools._common import CommandWord
+from tools._common import PYTEST_ROOT_ENV, CommandWord, EnvValue
 from tools.mutation_witness import (
     LOW_HEAP_SUFFIX,
     PLACEMENT_ENV,
+    PREFLIGHT_FILE,
     TALLY_FILE,
     WITNESS_FILE_ENV,
     Address,
@@ -43,11 +48,14 @@ from tools.mutation_witness import (
     DealText,
     MapsText,
     MutantName,
+    Outcomes,
+    RunExit,
     ShardCount,
     ShardPlace,
     TestId,
     dealing,
     dealt,
+    lane_selection,
     low_heap,
     parse_deal,
     placement_env,
@@ -88,9 +96,10 @@ type _Listing = Callable[..., _Answer]
 
 @dataclass
 class _Runner:
-    """mutmut's ``PytestRunner`` as far as ``main`` reads it: the method it wraps."""
+    """mutmut's ``PytestRunner`` as far as ``main`` reads it: the two methods it wraps."""
 
     run_tests: Callable[..., ExitStatus]
+    run_stats: Callable[..., ExitStatus]
 
 
 @dataclass
@@ -134,6 +143,18 @@ def _exiting(*, mutant_name: MutantName | None) -> ExitStatus:
     """Leave by ``SystemExit``, which no ``except Exception`` catches."""
     _ = mutant_name
     raise SystemExit(3)
+
+
+def _unreached(*, tests: list[TestId]) -> ExitStatus:
+    """Stand for mutmut's stats run where no test reaches it."""
+    _ = tests
+    raise AssertionError
+
+
+def _recording_nothing(*, tests: list[TestId]) -> ExitStatus:
+    """Stand for a stats run that passes and whose tests write no outcome."""
+    _ = tests
+    return ExitStatus(0)
 
 
 def _named() -> Prose | None:
@@ -314,6 +335,91 @@ def test_a_name_the_witness_held_before_is_given_back(
     assert _named() == "outer"
 
 
+class _RootSeen(NamedTuple):
+    """The pytest root a stand-in run was given, and what that folder held then."""
+
+    root: Path
+    held: list[Path]
+
+
+@pytest.mark.parametrize("raises", [False, True])
+@pytest.mark.parametrize("outer", [None, EnvValue("outer")])
+def test_a_mutants_run_gets_a_pytest_root_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, raises: bool, outer: EnvValue | None
+) -> None:
+    """The run sees a fresh, empty folder as pytest's root, removed after; the old one is back."""
+    if outer is None:
+        monkeypatch.delenv(PYTEST_ROOT_ENV, raising=False)
+    else:
+        monkeypatch.setenv(PYTEST_ROOT_ENV, outer)
+    seen: list[_RootSeen] = []
+
+    def run(*, mutant_name: MutantName | None) -> ExitStatus:
+        _ = mutant_name
+        root = Path(os.environ[PYTEST_ROOT_ENV])
+        seen.append(_RootSeen(root, list(root.iterdir())))
+        if raises:
+            raise _REFUSAL
+        return ExitStatus(1)
+
+    if raises:
+        with pytest.raises(_RefusedError):
+            _ = witnessed(run, tmp_path, _NO_HEAP)(mutant_name=_MUTANT)
+    else:
+        assert witnessed(run, tmp_path, _NO_HEAP)(mutant_name=_MUTANT) == ExitStatus(1)
+    assert len(seen) == 1
+    root, held = seen[0]
+    assert (root.parent, root.name.startswith("pytest-root-"), held) == (
+        Path(tempfile.gettempdir()),
+        True,
+        [],
+    )
+    assert not root.exists()
+    assert os.environ.get(PYTEST_ROOT_ENV) == outer
+
+
+def test_a_run_naming_no_mutant_keeps_the_pytest_root_it_has(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clean and forced-fail runs keep the root their process was given."""
+    outer = tmp_path / "outer"
+    outer.mkdir()
+    monkeypatch.setenv(PYTEST_ROOT_ENV, str(outer))
+    seen: list[Path] = []
+
+    def run(*, mutant_name: MutantName | None) -> ExitStatus:
+        _ = mutant_name
+        seen.append(Path(os.environ[PYTEST_ROOT_ENV]))
+        return ExitStatus(1)
+
+    assert witnessed(run, tmp_path, _NO_HEAP)(mutant_name=None) == ExitStatus(1)
+    assert seen == [outer]
+
+
+@pytest.mark.process(
+    "pytest reads its root from its environment as it starts, so only a started session"
+    + " shows the folder a mutant's run gives it is the one its tests use"
+)
+def test_a_mutants_pytest_makes_its_folders_in_the_runs_root(tmp_path: Path) -> None:
+    """A pytest the run starts makes its test's folder in the root the run was given."""
+    child = tmp_path / "child"
+    command = child_session(child)
+    roots: list[Path] = []
+
+    def run(*, mutant_name: MutantName | None) -> ExitStatus:
+        _ = mutant_name
+        roots.append(Path(os.environ[PYTEST_ROOT_ENV]))
+        done = subprocess.run(command, capture_output=True, text=True, check=False)
+        return ExitStatus(done.returncode)
+
+    witness_dir = tmp_path / "witness"
+    witness_dir.mkdir()
+    assert witnessed(run, witness_dir, _NO_HEAP)(mutant_name=_MUTANT) == ExitStatus(0)
+    seen = reported(child)
+    assert seen.root == roots[0]
+    assert seen.test_folder.is_relative_to(roots[0])
+
+
 def test_each_starting_test_is_named_only_in_a_witnessed_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -341,9 +447,11 @@ def test_main_installs_the_witness_and_hands_mutmut_the_rest(
 ) -> None:
     """``main`` wraps the runner it imports, makes the directory and runs mutmut on the rest.
 
-    The wrapped runner reads the heap from this process's map, planted here.
+    The wrapped runner reads the heap from this process's map, planted here.  Its
+    stats run is held to a run of the selection from the folder ``main`` started
+    in, and an earlier sweep's record does not stand in for its own.
     """
-    runner = _Runner(run_tests=_raising)
+    runner = _Runner(run_tests=_raising, run_stats=_recording_nothing)
     command_line = Mock()
     modules = {
         "mutmut.runners.harness": SimpleNamespace(PytestRunner=runner),
@@ -352,12 +460,32 @@ def test_main_installs_the_witness_and_hands_mutmut_the_rest(
     monkeypatch.setattr(mutation_witness, "import_module", modules.__getitem__)
     monkeypatch.setattr(mutation_witness, "PROCESS_MAPS", _maps(tmp_path / "proc", _LOW_HEAP))
     witness_dir = tmp_path / "python-witness"
+    record = witness_dir / PREFLIGHT_FILE
+    record.parent.mkdir()
+    _ = record.write_text("", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
     argv = ["--witness-dir", str(witness_dir), "run", _MUTANT]
     with pytest.raises(SystemExit) as stopped:
         mutation_witness.main([CommandWord(word) for word in argv])
     assert stopped.value.code == 0
     command_line.assert_called_once_with(args=["run", _MUTANT], prog_name="mutmut")
-    assert witness_dir.is_dir()
+    assert not record.exists()
+
+    _ = (tmp_path / "pyproject.toml").write_text(
+        "[tool.mutmut]\npytest_add_cli_args = []\npytest_add_cli_args_test_selection = []\n",
+        encoding="utf-8",
+    )
+
+    def in_the_tree(folder: Path, words: list[CommandWord], outcomes: Path) -> Outcomes:
+        assert words == lane_selection(tmp_path)
+        return Outcomes(RunExit(0), (TestId(f"{folder} {outcomes}"),), (), {})
+
+    monkeypatch.setattr(mutation_witness, "run_selection", in_the_tree)
+    assert runner.run_stats(tests=[]) == 1
+    assert record.read_text(encoding="utf-8") == (
+        "the run in the copy saw no test\n"
+        + f"never runs in the copy: {tmp_path} {witness_dir / 'tree.outcomes'}\n"
+    )
     with pytest.raises(_RefusedError):
         _ = runner.run_tests(mutant_name=_MUTANT)
     assert witness_path(witness_dir, _MUTANT).is_file()
@@ -370,7 +498,9 @@ def test_main_refuses_a_runner_it_cannot_tell_a_mutant_by(
     """``main`` stops before mutmut runs when the imported runner names no ``mutant_name``."""
     command_line = Mock()
     modules = {
-        "mutmut.runners.harness": SimpleNamespace(PytestRunner=_Runner(run_tests=_renamed)),
+        "mutmut.runners.harness": SimpleNamespace(
+            PytestRunner=_Runner(run_tests=_renamed, run_stats=_unreached)
+        ),
         "mutmut.__main__": SimpleNamespace(cli=SimpleNamespace(main=command_line)),
     }
     monkeypatch.setattr(mutation_witness, "import_module", modules.__getitem__)
@@ -440,7 +570,9 @@ def test_main_deals_mutmuts_listing_only_when_given_a_shard(
         command_line = Mock()
         main_module = _MutmutMain(SimpleNamespace(main=command_line), listing)
         modules = {
-            "mutmut.runners.harness": SimpleNamespace(PytestRunner=_Runner(run_tests=_raising)),
+            "mutmut.runners.harness": SimpleNamespace(
+                PytestRunner=_Runner(run_tests=_raising, run_stats=_unreached)
+            ),
             "mutmut.__main__": main_module,
         }
         monkeypatch.setattr(mutation_witness, "import_module", modules.__getitem__)
@@ -465,3 +597,56 @@ def test_help_describes_the_witness_and_imports_nothing(
         capsys.readouterr().out
     )
     importer.assert_not_called()
+
+
+def _lane_child(words: list[CommandWord]) -> tuple[ExitStatus, Prose, Prose]:
+    """Run this interpreter as the lane starts the witness: from python/, the root on the path.
+
+    Return its exit status and what it printed to stdout and to stderr.
+    """
+    done = subprocess.run(
+        [sys.executable, *words],
+        cwd=REPO_ROOT / "python",
+        # argparse fits its usage to the terminal's width, here one fixed width.
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT), "COLUMNS": "200"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return ExitStatus(done.returncode), Prose(done.stdout), Prose(done.stderr)
+
+
+@pytest.mark.process(
+    "only a started interpreter shows the module form resolves as the lane runs it"
+)
+def test_the_witness_starts_as_the_lane_runs_it() -> None:
+    """``python -m tools.mutation_witness``, run as the lane runs it, reaches its parser."""
+    prog = f"{Path(sys.executable).name} -m tools.mutation_witness"
+    refused = _lane_child([CommandWord("-m"), CommandWord("tools.mutation_witness")])
+    assert refused == (
+        2,
+        "",
+        f"usage: {prog} [-h] --witness-dir WITNESS_DIR [--shard SHARD]\n"
+        + f"{prog}: error: the following arguments are required: --witness-dir\n",
+    )
+
+
+@pytest.mark.process(
+    "only an interpreter that never imported the library shows what an import adds"
+)
+def test_the_witness_imports_no_module_of_the_library() -> None:
+    """The witness starts before mutmut puts its copy of the library first on the import path.
+
+    A library module it imported first would stay in place, and every mutant's
+    tests would run that module as written.
+    """
+    imported = _lane_child(
+        [
+            CommandWord("-c"),
+            CommandWord(
+                "import sys, tools.mutation_witness;"
+                + " print(sorted(name for name in sys.modules if name.split('.')[0] == 'aletheia'))"
+            ),
+        ]
+    )
+    assert imported == (0, "[]\n", "")

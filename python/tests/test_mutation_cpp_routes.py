@@ -20,7 +20,9 @@ from typing import TYPE_CHECKING, NewType
 import pytest
 
 from tools.mutation_cpp import cpp_endings
+from tools.mutation_cpp_elements import MutantId
 from tools.mutation_cpp_legs import CppLeg, sliced_legs
+from tools.mutation_report import KillRoute, Refusal
 from tools.mutation_routes import (
     KILL_ROUTES,
     MULL_PASSED,
@@ -34,6 +36,11 @@ from tools.mutation_routes import (
 )
 
 from aletheia.common_types import ExitStatus
+
+# The routes a kill is read by, and the refusal of every route but a check's.
+_TEST, _KERNEL, _CHECK = KillRoute("test"), KillRoute("kernel"), KillRoute("check")
+_FAULT, _TIMEOUT, _SURVIVED = KillRoute("fault"), KillRoute("timeout"), KillRoute("survived")
+_NONE = Refusal("")
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -146,16 +153,21 @@ def test_a_failed_test_mull_kept_no_output_for_is_read_by_its_exit(tmp_path: Pat
         },
     )
     assert lane_endings(tmp_path / "lane.sqlite") == {
-        "failed": Ending("test", ""),
-        "signalled": Ending("fault", ""),
+        "failed": Ending(_TEST, _NONE),
+        "signalled": Ending(_FAULT, _NONE),
     }
 
 
 def test_the_routes_are_counted_over_the_legs() -> None:
     """Each leg's mutants are counted by route, every route counted, in the order ranking kills."""
     legs = [
-        {"a": "fault", "b": "kernel", "c": "survived"},
-        {"d": "timeout", "e": "check", "f": "test", "g": "survived"},
+        {MutantId("a"): _FAULT, MutantId("b"): _KERNEL, MutantId("c"): _SURVIVED},
+        {
+            MutantId("d"): _TIMEOUT,
+            MutantId("e"): _CHECK,
+            MutantId("f"): _TEST,
+            MutantId("g"): _SURVIVED,
+        },
     ]
     assert merge_routes(legs) == {
         "test": 1,
@@ -193,11 +205,13 @@ def test_an_ending_carries_what_the_check_refused(tmp_path: Path) -> None:
         },
     )
     assert lane_endings(tmp_path / "lane.sqlite") == {
-        "debug": Ending("check", "attempt to dereference a past-the-end iterator."),
-        "wrapped": Ending("check", "attempt to subscript container with out-of-bounds index"),
-        "assertion": Ending("check", "__offset <= size()"),
-        "signal": Ending("fault", ""),
-        "test": Ending("test", ""),
+        "debug": Ending(_CHECK, Refusal("attempt to dereference a past-the-end iterator.")),
+        "wrapped": Ending(
+            _CHECK, Refusal("attempt to subscript container with out-of-bounds index")
+        ),
+        "assertion": Ending(_CHECK, Refusal("__offset <= size()")),
+        "signal": Ending(_FAULT, _NONE),
+        "test": Ending(_TEST, _NONE),
     }
 
 
@@ -263,4 +277,4 @@ def test_a_whole_tree_sweep_is_read_by_its_own_report(tmp_path: Path) -> None:
     endings = cpp_endings(tmp_path, legs)
     assert endings is not None
     routes = merge_endings(endings)
-    assert routes["test"] == 1
+    assert routes[_TEST] == 1

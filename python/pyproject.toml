@@ -56,7 +56,7 @@ include = ["aletheia", "aletheia.*"]
 aletheia = ["py.typed", "*.pyi"]
 
 [project.optional-dependencies]
-can = ["python-can>=4.6.1"]
+can = ["python-can>=4.7.0"]
 # PyYAML 6.0.3 doubles what a load builds at each nested merge key, so the
 # floor stands above it (tests/test_shipped_extra_floors.py).
 yaml = ["pyyaml>=6.0.5"]
@@ -371,6 +371,8 @@ source_paths = [
     "aletheia/yaml_loader.py",
     "aletheia/codes/_issue.py",
     "aletheia/types.py",
+    "aletheia/can_log.py",
+    "aletheia/checks_runner.py",
 ]
 also_copy = [
     "aletheia",
@@ -401,7 +403,6 @@ log_to_file = true
 # beside it.
 pytest_add_cli_args = [
     "--no-header",
-    "-x",
     # A test that reads the tree above python/ finds it through
     # tests/_repo_root.py, which the lane points at the repository root, so it
     # runs here as it runs everywhere.  The tests below are kept out because
@@ -506,6 +507,11 @@ pytest_add_cli_args = [
     # the repository root, whose Python lane runs the installed package, never
     # the mutated mutants/ copy, so they kill zero mutants by construction.
     "--ignore=tests/test_benchmark_runner.py",
+    # The harnesses' exit tests run each harness as `python -m benchmarks.<name>`
+    # in a child process, and mutmut's copy carries no benchmarks package; the
+    # child imports the installed package, never the mutated copy, so they kill
+    # zero mutants by construction.
+    "--ignore=tests/test_benchmark_exit_status.py",
     # The cross-CLI parity harness drives the three REAL CLI binaries as
     # subprocesses (installed package + built Go/C++ binaries) — like the
     # demo gate it can kill zero mutants by construction, and per-mutant
@@ -586,6 +592,8 @@ pytest_add_cli_args = [
     "--ignore=tests/test_go_release.py",
     "--ignore=tests/test_scratch_worktree.py",
     "--ignore=tests/test_mutation_run_scope.py",
+    "--ignore=tests/test_mutation_run_python.py",
+    "--ignore=tests/test_helpers_find_the_root.py",
     "--ignore=tests/test_mutation_cpp_counts.py",
     "--ignore=tests/test_mutation_run_ledger.py",
     "--ignore=tests/test_mutation_cpp_routes.py",
@@ -631,6 +639,7 @@ pytest_add_cli_args = [
     "--ignore=tests/test_mutation_cpp_dry_run.py",
     "--ignore=tests/test_mutation_run_exact.py",
     "--ignore=tests/test_mutation_witness.py",
+    "--ignore=tests/test_mutation_preflight.py",
     "--ignore=tests/test_mutation_cpp_config.py",
     "--ignore=tests/test_check_cpp_index_loops.py",
     "--ignore=tests/test_check_cpp_restated_types.py",

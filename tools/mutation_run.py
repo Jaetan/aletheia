@@ -33,11 +33,12 @@ look at rather than a number to carry; a recorded row the run no longer
 produces is a stale record.
 
 A ``not_covered`` count is held for the Go lane, whose tool reports the
-mutants on lines no test executes: a run with more or fewer of them than the
-record fails, so a line that lost its test is a finding of this lane.  A Go
-mutant a comment suppresses, one whose test run reached no verdict and one
-whose kill did not repeat end the lane in an error that names each, whatever
-the record says.
+mutants on lines no test executes, and for the Python lane, whose tool
+reports the mutants of a function no test reaches with no tests: a run with
+more or fewer of them than the record fails, so a line or a function that
+lost its test is a finding of this lane.  A Go mutant a comment suppresses,
+one whose test run reached no verdict and one whose kill did not repeat end
+the lane in an error that names each, whatever the record says.
 
 Per-binding env contract:
 
@@ -214,6 +215,7 @@ from typing import TYPE_CHECKING, NewType
 
 from tools._branch_diff import LANE_TOOL_PATHS, branch_changes
 from tools._common import (
+    CommandWord,
     EnvName,
     EnvValue,
     prepare_artifact_dir,
@@ -259,9 +261,12 @@ from tools.mutation_python import (
     PYTHON_MERGE_STAGE,
     PYTHON_SHARDS_ENV,
     PYTHON_STAGE_ENV,
+    PYTHON_WITNESS_DIR,
     ShardNumber,
+    python_placement_refusal,
+    python_preflight_refusal,
     python_stage,
-    read_exits,
+    python_witness_refusal,
     read_python_shards,
     record_python_shard,
     shard_deal,
@@ -271,21 +276,16 @@ from tools.mutation_report import (
     SPEC_PATH,
     CrashedMutant,
     DriftEntry,
+    MutantCount,
     MutationReport,
     Observed,
     load_spec,
     scratch_tree_or_report,
 )
 from tools.mutation_rust import run_rust, rust_survivor_rows
-from tools.mutation_witness import (
-    LOW_HEAP_SUFFIX,
-    PROCESS_MAPS,
-    TALLY_FILE,
-    MutantName,
-    placement_env,
-)
+from tools.mutation_witness import PROCESS_MAPS, placement_env
 
-from aletheia.common_types import ExitStatus, Prose
+from aletheia.common_types import Prose
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -381,72 +381,13 @@ def _check_python_tools() -> tuple[Path, Path] | str:
     return (mutmut_bin, lib)
 
 
-# A mutant's run that raises exits 255, which mutmut files as a timeout and
-# keeps nothing of, and one that ends its process leaves only its exit status:
-# the witness writes what each did under this directory of the lane's artifacts
-# (tools/mutation_witness.py), and mutmut's own log, written under mutants/
-# where its log_to_file puts it by default, is kept beside them.
-WITNESS_SCRIPT = REPO_ROOT / "tools" / "mutation_witness.py"
-PYTHON_WITNESS_DIR = "python-witness"
+# The witness mutmut runs under (tools/mutation_witness.py), which writes what
+# each mutant's run did under PYTHON_WITNESS_DIR, and mutmut's own log, written
+# under mutants/ where its log_to_file puts it by default, kept beside them.
+# The witness runs as a module of the tools package, so it imports the
+# package's types; the repository root is on its import path.
+WITNESS_MODULE = CommandWord("tools.mutation_witness")
 MUTMUT_LOG = "mutmut-debug.log"
-
-
-# The exits mutmut files a mutant under without forking a run for it: no tests
-# to run, skipped, and caught by the type check.  One never checked has none.
-_NOT_RUN = frozenset({ExitStatus(33), ExitStatus(34), ExitStatus(37)})
-
-
-# mutmut's progress line, whose second number counts every mutant it judged.
-_MUTMUT_TOTAL = re.compile(r"(\d+)/(\d+)\s+🎉")
-
-
-def python_witness_refusal(artifact_dir: Path, mutants: Path, raw: Prose) -> Prose | None:
-    """Return why the witness's tally does not cover mutmut's runs, or None where it does.
-
-    mutmut's ``.meta`` files give each mutant's exit, and they are held first to
-    mutmut's own count: files naming fewer mutants than its summary counts
-    would hold the tally to fewer runs than there were.  Every exit but those of
-    ``_NOT_RUN`` and none comes from a child, which tallies its mutant before
-    its tests start, so a name missing from the tally is a run the witness did
-    not see, and it is off for every run like it.
-    """
-    totals = [int(line[2]) for line in _MUTMUT_TOTAL.finditer(raw)]
-    if not totals:
-        return Prose("mutmut printed no count to hold its .meta files to, so no run was checked")
-    total = totals[-1]
-    exits = read_exits(mutants)
-    if len(exits) < total:
-        return Prose(
-            f"mutmut's .meta files name {len(exits)} of the {total} mutants its summary "
-            + "counts, so the witness's tally was held to no run of the others"
-        )
-    ran = {name for name, code in exits.items() if code not in {None, *_NOT_RUN}}
-    tally = artifact_dir / PYTHON_WITNESS_DIR / TALLY_FILE
-    lines = tally.read_text(encoding="utf-8").splitlines() if tally.is_file() else []
-    missing = sorted(ran - {MutantName(line) for line in lines})
-    if not missing:
-        return None
-    return Prose(
-        f"the witness tallied no run of {len(missing)} mutants mutmut ran, so it is off "
-        + f"(tools/mutation_witness.py), first {', '.join(missing[:3])}"
-    )
-
-
-def python_placement_refusal(artifact_dir: Path) -> Prose | None:
-    """Return why a mutant's run may have read an address a C int cut short, or None.
-
-    A run whose process's heap started below 2^32 as its tests ended left
-    ``<mutant>.heap``: there, an address that lost its high half can still name
-    its block, so a test may have passed on what crashes where it does not.
-    """
-    low = sorted((artifact_dir / PYTHON_WITNESS_DIR).glob(f"*{LOW_HEAP_SUFFIX}"))
-    if not low:
-        return None
-    return Prose(
-        f"{len(low)} mutants' runs ended with their heap below 2^32, where an address "
-        + "cut to 32 bits still names its block: mutmut must run under "
-        + f"tools/mutation_witness.py's PLACEMENT_ENV, first {low[0].stem}"
-    )
 
 
 def _keep_python_witnesses(artifact_dir: Path, mutants: Path, binding: Binding) -> Prose:
@@ -479,6 +420,14 @@ def _crashes(results: Prose) -> tuple[CrashedMutant, ...]:
             CrashedMutant(f"{crash[1]}: {crash[2]}") for crash in _CRASHED_MUTANT.finditer(results)
         )
     )
+
+
+def _witness_words(artifact_dir: Path, stage: ShardNumber | None) -> list[CommandWord]:
+    """Return the witness's words before mutmut's: its module, its directory, a shard's deal."""
+    words = ["-m", WITNESS_MODULE, "--witness-dir", str(artifact_dir / PYTHON_WITNESS_DIR)]
+    if stage is not None:
+        words += ["--shard", shard_deal(stage)]
+    return [CommandWord(word) for word in words]
 
 
 def run_python(artifact_dir: Path) -> MutationReport:
@@ -514,6 +463,8 @@ def _sweep_python(artifact_dir: Path, stage: ShardNumber | None) -> MutationRepo
     env["ALETHEIA_LIB"] = str(lib)
     # Read by python/tests/_repo_root.py: a test's ancestors under mutants/ miss the root.
     env["ALETHEIA_REPO_ROOT"] = str(REPO_ROOT)
+    # The witness module's package lies under the root (WITNESS_MODULE).
+    env["PYTHONPATH"] = str(REPO_ROOT)
     # Read by glibc's malloc as each process starts, where this interpreter's
     # heap lies below 2^32 (tools/mutation_witness.py).
     env |= placement_env(PROCESS_MAPS)
@@ -539,11 +490,10 @@ def _sweep_python(artifact_dir: Path, stage: ShardNumber | None) -> MutationRepo
     # state the run wrote and stays captured.  Both carry a custom ``env``
     # (ALETHEIA_LIB), and every word naming a program is an absolute path (no
     # S607).  The run goes through the witness, which mutmut's children inherit.
-    witness = [str(WITNESS_SCRIPT), "--witness-dir", str(artifact_dir / PYTHON_WITNESS_DIR)]
-    if stage is not None:
-        witness += ["--shard", shard_deal(stage)]
     run_proc = run_streaming(
-        [str(cwd / ".venv" / "bin" / "python3"), *witness, "run"], cwd=cwd, env=env
+        [str(cwd / ".venv" / "bin" / "python3"), *_witness_words(artifact_dir, stage), "run"],
+        cwd=cwd,
+        env=env,
     )
     raw = "=== mutmut run ===\n" + run_proc.stdout + "\n"
     # Even on non-zero exit, mutants may have been generated; capture results.
@@ -552,6 +502,10 @@ def _sweep_python(artifact_dir: Path, stage: ShardNumber | None) -> MutationRepo
     )
     raw += "=== mutmut results ===\n" + results_proc.stdout + results_proc.stderr + "\n"
     raw += _keep_python_witnesses(artifact_dir, cwd / "mutants", binding)
+    preflight = python_preflight_refusal(artifact_dir)
+    if preflight is not None:
+        (artifact_dir / f"{binding}.raw.txt").write_text(raw)
+        return MutationReport(binding, "mutmut", 0, 0, raw, error=preflight)
     if stage is not None:
         header = record_python_shard(
             stage, ShortSha(short_sha(REPO_ROOT)), cwd / "mutants", artifact_dir
@@ -588,7 +542,11 @@ def _sweep_python(artifact_dir: Path, stage: ShardNumber | None) -> MutationRepo
         counts.killed,
         counts.survived,
         raw,
-        observed=Observed(timeouts=counts.timeouts, crashes=_crashes(Prose(results_proc.stdout))),
+        observed=Observed(
+            timeouts=counts.timeouts,
+            crashes=_crashes(Prose(results_proc.stdout)),
+            not_covered=MutantCount(counts.skipped),
+        ),
     )
 
 
@@ -640,7 +598,11 @@ def merge_python_shards(artifact_dir: Path, commit: ShortSha) -> MutationReport:
         sum(count.killed for count in counts),
         sum(count.survived for count in counts),
         raw,
-        observed=Observed(timeouts=sum(count.timeouts for count in counts), crashes=tuple(crashes)),
+        observed=Observed(
+            timeouts=sum(count.timeouts for count in counts),
+            crashes=tuple(crashes),
+            not_covered=MutantCount(sum(count.skipped for count in counts)),
+        ),
     )
 
 

@@ -24,11 +24,13 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, Self, TypedDict, Unpack
 
 import pytest
+from _pytest_child import child_session, reported
 from _stalling_output import stall_after_first_output
 from _stand_in import never_written, stopped
 
@@ -389,6 +391,36 @@ def test_a_watched_python_child_writes_each_line_as_it_prints_it(
         )
     assert ran.returncode == 0
     assert live.read_text(encoding="utf-8") == "True\n"
+
+
+@pytest.mark.process(
+    "pytest reads its root from its environment as it starts, so only a started session"
+    + " shows the folder a step gives it is the one its tests use"
+)
+def test_a_watched_step_s_pytest_makes_its_folders_in_a_root_of_its_own(tmp_path: Path) -> None:
+    """The step's pytest makes its test's folder in a fresh root, removed when the step ends.
+
+    The root is not the one this test's own process was given.
+    """
+    child = tmp_path / "child"
+    command = child_session(child)
+    live = tmp_path / "step.log"
+    with live.open("wb") as written:
+        ran = _watchdog.run_watched(
+            command,
+            cwd=child,
+            stop_fd=None,
+            watch=StepWatch(written, Progress(_COUNTED), lambda _report: None),
+        )
+    assert ran.returncode == 0, live.read_text(encoding="utf-8")
+    seen = reported(child)
+    assert (seen.root.parent, seen.root.name.startswith("pytest-root-")) == (
+        Path(tempfile.gettempdir()),
+        True,
+    )
+    assert seen.test_folder.is_relative_to(seen.root)
+    assert not seen.root.exists()
+    assert str(seen.root) != os.environ.get(_common.PYTEST_ROOT_ENV)
 
 
 @pytest.mark.process(

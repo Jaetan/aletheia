@@ -295,7 +295,9 @@ def test_a_record_the_gate_cannot_read_exits_2(
 # Every measured block records the counts its lane is judged by.
 
 
-def _no_count(binding: BindingName, count: Literal["total_mutants", "generated"]) -> Prose:
+def _no_count(
+    binding: BindingName, count: Literal["total_mutants", "generated", "not_covered"]
+) -> Prose:
     """Return the diagnostic for a block recording its survivors and not ``count``."""
     return Prose(
         f"[{binding}/baseline] records its survivors and no {count} count, so the "
@@ -307,8 +309,15 @@ def test_every_measured_block_recording_its_counts_passes() -> None:
     """Each lane's counts recorded, and a block measuring nothing, are clean."""
     assert not check_mutation_setup.every_block_records_its_counts(
         {
-            "python": {"baseline": {"survivors": 0, "total_mutants": 12}},
-            "go": {"baseline": {"survivors": 1, "total_mutants": 30, "generated": 34}},
+            "python": {"baseline": {"survivors": 0, "total_mutants": 12, "not_covered": 0}},
+            "go": {
+                "baseline": {
+                    "survivors": 1,
+                    "total_mutants": 30,
+                    "generated": 34,
+                    "not_covered": 2,
+                }
+            },
             "rust": {"baseline": {"survivors": 0, "total_mutants": 9, "generated": 9}},
             "cpp": {"baseline": {"survivors": 0, "total_mutants": 40}},
             "unmeasured": {"baseline": {}},
@@ -329,8 +338,10 @@ def test_a_measured_block_missing_a_count_is_named() -> None:
         }
     ) == [
         _no_count(BindingName("python"), "total_mutants"),
+        _no_count(BindingName("python"), "not_covered"),
         _no_count(BindingName("go"), "total_mutants"),
         _no_count(BindingName("go"), "generated"),
+        _no_count(BindingName("go"), "not_covered"),
         _no_count(BindingName("rust"), "generated"),
         _no_count(BindingName("cpp"), "total_mutants"),
     ]

@@ -17,7 +17,7 @@ import collections
 import contextlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NewType, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, NotRequired, TypedDict, cast
 
 import yaml
 
@@ -26,7 +26,7 @@ from tools._common import RelPath, scratch_worktree
 from aletheia.common_types import Prose
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
     from tools.mutation_cpp_slices import FileRuns
 
@@ -39,6 +39,21 @@ RAW_LOG_TAIL_CHARS = 2000
 
 # A number of mutants: a census's, a bucket's or a file's.
 MutantCount = NewType("MutantCount", int)
+
+# A mutator's name as its tool writes it.
+MutatorName = NewType("MutatorName", str)
+
+# A line's number in a source file, counted from 1, and the text of that line.
+LineNumber = NewType("LineNumber", int)
+SourceLine = NewType("SourceLine", str)
+# Reads a line of a repository-relative file.
+type LineReader = Callable[[RelPath, LineNumber], SourceLine]
+
+# The text a ledger row is keyed on: its source line's, stripped.
+RowText = NewType("RowText", str)
+
+# What a check refused, as an unobserved kill's row records it.
+Refusal = NewType("Refusal", str)
 
 # A mutant whose process ended on a signal or an exit mutmut does not know,
 # as ``mutmut results`` lists it: ``<mutant>: segfault`` or ``<mutant>: suspicious``.
@@ -68,10 +83,10 @@ DriftStatus = Literal["ok", "regression", "stale", "first_run", "leg", "error"]
 class LedgerRow(TypedDict):
     """One recorded survivor: its mutator, file, source line and multiplicity."""
 
-    mutator: str
-    file: str
-    text: str
-    count: int
+    mutator: MutatorName
+    file: RelPath
+    text: RowText
+    count: MutantCount
 
 
 class UnobservedRow(TypedDict):
@@ -83,12 +98,12 @@ class UnobservedRow(TypedDict):
     it would not let the program break.
     """
 
-    mutator: str
-    file: str
-    text: str
-    route: str
-    refused: str
-    count: int
+    mutator: MutatorName
+    file: RelPath
+    text: RowText
+    route: KillRoute
+    refused: Refusal
+    count: MutantCount
 
 
 class Baseline(TypedDict):
@@ -167,19 +182,45 @@ class DriftEntry(TypedDict):
     hot_path_without_mutants: NotRequired[list[RelPath]]
 
 
-# A survivor's identity in the ledger: mutator, repository-relative file and
-# the text of its source line.  Keyed on the text and not the line number, so
-# an edit above the site does not move it, and an edit of the site does.
-SurvivorKey = tuple[str, str, str]
+class SurvivorKey(NamedTuple):
+    """A survivor's identity in the ledger: mutator, repository-relative file and line text.
 
-# An unobserved kill's identity: a survivor's three, then the route it took and
-# what the check refused.  The route and the refusal are part of the identity
-# because they are the diagnosis the row exists to carry, and a line that loses
-# one check and gains another is a different claim about the same line.
-UnobservedKey = tuple[str, str, str, str, str]
+    Keyed on the text and not the line number, so an edit above the site does
+    not move it, and an edit of the site does.
+    """
+
+    mutator: MutatorName
+    file: RelPath
+    text: RowText
 
 
-def unobserved_rows_to_ledger(rows: dict[UnobservedKey, int]) -> list[UnobservedRow]:
+class UnobservedKey(NamedTuple):
+    """An unobserved kill's identity: a survivor's three, then its route and what was refused.
+
+    The route and the refusal are part of the identity because they are the
+    diagnosis the row exists to carry, and a line that loses one check and
+    gains another is a different claim about the same line.
+    """
+
+    mutator: MutatorName
+    file: RelPath
+    text: RowText
+    route: KillRoute
+    refused: Refusal
+
+
+def repo_line(file: RelPath, line: LineNumber) -> SourceLine:
+    """Read the ``line``-th line (1-based) of ``file`` under the repository root."""
+    with (REPO_ROOT / file).open(encoding="utf-8") as src:
+        return SourceLine(src.read().split("\n")[line - 1])
+
+
+def mutant_counts[Key](counted: collections.Counter[Key]) -> dict[Key, MutantCount]:
+    """Return how many mutants ``counted`` gives each key."""
+    return {key: MutantCount(count) for key, count in counted.items()}
+
+
+def unobserved_rows_to_ledger(rows: dict[UnobservedKey, MutantCount]) -> list[UnobservedRow]:
     """Render unobserved kills in the ledger's row shape, sorted by identity.
 
     Here rather than with the runner, because the lane writes the same shape
@@ -199,14 +240,13 @@ def unobserved_rows_to_ledger(rows: dict[UnobservedKey, int]) -> list[Unobserved
     ]
 
 
-def unobserved_ledger_to_rows(ledger: list[UnobservedRow]) -> dict[UnobservedKey, int]:
+def unobserved_ledger_to_rows(ledger: list[UnobservedRow]) -> dict[UnobservedKey, MutantCount]:
     """Read a ledger back into unobserved kills keyed by identity."""
-    rows: dict[UnobservedKey, int] = collections.Counter()
+    rows: collections.Counter[UnobservedKey] = collections.Counter()
     for row in ledger:
-        rows[(row["mutator"], row["file"], row["text"], row["route"], row["refused"])] += row[
-            "count"
-        ]
-    return rows
+        key = UnobservedKey(row["mutator"], row["file"], row["text"], row["route"], row["refused"])
+        rows[key] += row["count"]
+    return mutant_counts(rows)
 
 
 @dataclass(frozen=True)
@@ -221,8 +261,9 @@ class Observed:
     ``generated``: every mutant the tool made, where it puts some in
     buckets beyond killed, survived and timed out, so a mutant that left the
     surface for one of those moves a count.  ``not_covered``: the mutants on
-    lines no test executes.  ``routes``: the C++ census by kill route.
-    ``mutated_files``: the files the run made a mutant in.
+    lines no test executes, or of functions no test reaches.  ``routes``: the
+    C++ census by kill route.  ``mutated_files``: the files the run made a
+    mutant in.
     """
 
     timeouts: int | None = None

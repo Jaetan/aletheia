@@ -374,7 +374,7 @@ jobs:
       # the lane runs the runner, reports and uploads whatever the scope, which
       # is what keeps the required context reported by a job that ran.
       # The census lane asks for its gate's pins as well, since where none moved
-      # it has nothing to record.
+      # it has nothing to record, and so nothing to upload.
       - name: Does this lane's binding sweep on this diff?
         run: >-
           python/.venv/bin/python3 -m tools.mutation_scope --binding "${{ matrix.binding }}"
@@ -727,7 +727,7 @@ jobs:
       # first attempt uploaded under this name, and a second upload of a name
       # fails the step rather than the sweep, hiding the result behind it.
       - name: Upload the lane's reports
-        if: ${{ always() }}
+        if: ${{ always() && (matrix.stage != 'census' || env.LANE_SWEEPS != '0') }}
         uses: actions/upload-artifact@v7
         with:
           name: mutation-${{ matrix.lane }}

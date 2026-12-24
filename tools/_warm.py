@@ -32,9 +32,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Self, TypedDict, cast
 
+from tools._agda_lock import agda_tree_lock
 from tools._common import (
     OutputLine,
-    agda_tree_lock,
     emit,
     find_executable,
     git_toplevel,

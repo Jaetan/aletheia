@@ -17,12 +17,14 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from tools.mutation_cpp_elements import MutatorName, repo_relative
+from tools.mutation_cpp_elements import repo_relative
+from tools.mutation_report import MutatorName
 
 from aletheia.common_types import Prose
 
 if TYPE_CHECKING:
-    from tools.mutation_cpp_elements import ElementsFiles, LineReader
+    from tools.mutation_cpp_elements import ElementsFiles
+    from tools.mutation_report import LineReader
 
 POINTER_CALL_MUTATOR = MutatorName("cxx_replace_pointer_call_null")
 # What a line reading an exception's message spells: its ``what()``, through an object or a pointer.

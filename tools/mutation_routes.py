@@ -12,15 +12,20 @@ fault: an end none of those names.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import re
 import sqlite3
 from typing import TYPE_CHECKING, NamedTuple, NewType
 
+from tools.mutation_report import KillRoute, MutantCount, Refusal, RouteCensus
+
 from aletheia.common_types import ExitStatus
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tools.mutation_cpp_elements import MutantId
 
 # Mull's execution statuses, as its SQLite report numbers them: a run whose
 # tests all passed, and one the runner ended at the timeout. Either is the
@@ -28,7 +33,7 @@ if TYPE_CHECKING:
 # captured output.
 MULL_PASSED = 2
 MULL_TIMEDOUT = 3
-_ROUTE_BY_STATUS = {MULL_PASSED: "survived", MULL_TIMEDOUT: "timeout"}
+_ROUTE_BY_STATUS = {MULL_PASSED: KillRoute("survived"), MULL_TIMEDOUT: KillRoute("timeout")}
 
 # Catch2's exit when an assertion failed and the run reached its end. A fatal
 # signal inside a test case is raised again once Catch2 has reported it, so
@@ -69,12 +74,13 @@ _CHECK_VALUES = re.compile(r"\s*\d.*\Z", re.DOTALL)
 # The routes a kill is read by, in the order a run's output is read for
 # them: a test's assertion first, since that is the one the suite would give
 # without any instrument.
-KILL_ROUTES: tuple[str, ...] = ("test", "kernel", "check", "fault", "timeout", "survived")
+KILL_ROUTES = tuple(
+    KillRoute(route) for route in ("test", "kernel", "check", "fault", "timeout", "survived")
+)
 
 
-# A mutant's id, one of Mull's execution statuses, and what a test binary wrote
-# to a stream, as Mull's SQLite report holds them.
-MutantId = NewType("MutantId", str)
+# One of Mull's execution statuses, and what a test binary wrote to a stream, as
+# Mull's SQLite report holds them.
 ExecutionStatus = NewType("ExecutionStatus", int)
 CapturedOutput = NewType("CapturedOutput", str)
 
@@ -92,7 +98,7 @@ class MutantRun(NamedTuple):
     stderr: str
 
 
-def kill_route(run: MutantRun) -> str:
+def kill_route(run: MutantRun) -> KillRoute:
     """Read what ended one leg's run of one mutant.
 
     ``test``: an assertion failed, whatever ended the process after it, and
@@ -110,12 +116,12 @@ def kill_route(run: MutantRun) -> str:
     if run.exit_status == CATCH2_TEST_FAILED or any(
         _FATAL_CONDITION not in block[0] for block in _FAILED_BLOCK.finditer(run.stdout)
     ):
-        return "test"
+        return KillRoute("test")
     if _KERNEL_ENDED.search(run.stderr):
-        return "kernel"
+        return KillRoute("kernel")
     if _LIBSTDCXX_CHECK.search(run.stderr):
-        return "check"
-    return "fault"
+        return KillRoute("check")
+    return KillRoute("fault")
 
 
 class Ending(NamedTuple):
@@ -127,11 +133,11 @@ class Ending(NamedTuple):
     the reason at ``_CHECK_VALUES``.
     """
 
-    route: str
-    refused: str
+    route: KillRoute
+    refused: Refusal
 
 
-def lane_endings(sqlite_path: Path) -> dict[str, Ending]:
+def lane_endings(sqlite_path: Path) -> dict[MutantId, Ending]:
     """Read each mutant's ending from one leg's SQLite report."""
     with contextlib.closing(sqlite3.connect(sqlite_path)) as conn:
         rows: list[
@@ -150,31 +156,31 @@ def lane_endings(sqlite_path: Path) -> dict[str, Ending]:
 def _ending(run: MutantRun) -> Ending:
     route = kill_route(run)
     if route != "check":
-        return Ending(route, "")
+        return Ending(route, Refusal(""))
     check = _LIBSTDCXX_CHECK.search(run.stderr)
     refused = (check.group(1) or check.group(2) or "") if check else ""
-    return Ending(route, _CHECK_VALUES.sub("", " ".join(refused.split())))
+    return Ending(route, Refusal(_CHECK_VALUES.sub("", " ".join(refused.split()))))
 
 
-def lane_routes(sqlite_path: Path) -> dict[str, str]:
+def lane_routes(sqlite_path: Path) -> dict[MutantId, KillRoute]:
     """Read each mutant's route from one leg's SQLite report."""
     return {mutant: ending.route for mutant, ending in lane_endings(sqlite_path).items()}
 
 
-def merge_endings(legs: list[dict[str, Ending]]) -> dict[str, int]:
+def merge_endings(legs: list[dict[MutantId, Ending]]) -> RouteCensus:
     """Count the mutants by route over the legs' endings, as ``merge_routes`` does."""
     return merge_routes([{m: ending.route for m, ending in leg.items()} for leg in legs])
 
 
-def merge_routes(legs: list[dict[str, str]]) -> dict[str, int]:
+def merge_routes(legs: list[dict[MutantId, KillRoute]]) -> RouteCensus:
     """Count the mutants by route over the legs' routes.
 
     The slices are disjoint, so every mutant ends in one leg and the merge is
     the count of the legs' endings by route.
     """
-    counts: dict[str, int] = dict.fromkeys(KILL_ROUTES, 0)
+    counts: collections.Counter[KillRoute] = collections.Counter()
     ids = {mutant for leg in legs for mutant in leg}
     for mutant in ids:
         routes = {leg[mutant] for leg in legs if mutant in leg}
         counts[next(route for route in KILL_ROUTES if route in routes)] += 1
-    return counts
+    return {route: MutantCount(counts[route]) for route in KILL_ROUTES}

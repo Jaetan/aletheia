@@ -17,14 +17,12 @@ from tools._common import RelPath
 from tools.mutation_cpp_elements import (
     ColumnNumber,
     ElementsFile,
-    LineNumber,
     MullPath,
     MutantId,
     MutantStatus,
-    MutatorName,
-    SourceLine,
 )
 from tools.mutation_cpp_pointer_calls import POINTER_CALL_MUTATOR, pointer_call_refusal
+from tools.mutation_report import LineNumber, MutatorName, SourceLine
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence

@@ -10,11 +10,11 @@ parity between the binary wire and the JSON fallback path.
 
 import struct
 from fractions import Fraction
-from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NewType
 
 import pytest
 from _dbc_helpers import dbc, message, signal
+from _repo_root import REPO_ROOT
 
 from aletheia import AletheiaClient, BinaryPathUnsupportedError, FFIBackend, ProtocolError
 from aletheia.client._client_bin import (
@@ -29,9 +29,7 @@ if TYPE_CHECKING:
 
 NAMES = ("Speed", "RPM", "Temp", "Mode")
 
-_AGDA_EXTRACTION = (
-    Path(__file__).resolve().parents[2] / "src" / "Aletheia" / "CAN" / "BatchExtraction.agda"
-)
+_AGDA_EXTRACTION = REPO_ROOT / "src" / "Aletheia" / "CAN" / "BatchExtraction.agda"
 _AGDA_EXTRACTION_MISSING = not _AGDA_EXTRACTION.exists()
 _AGDA_SKIP_REASON = (
     "Agda source required for ExtractionErrorCode drift test but not at "

@@ -21,23 +21,18 @@ from tools._common import RelPath
 from tools._documents import ItemPlace, integer, items, table, text
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Mapping
 
     from tools._documents import Value
+    from tools.mutation_report import LineNumber, MutatorName
 
-MutatorName = NewType("MutatorName", str)
 # A path as Mull names it: absolute, under the tree it swept.
 MullPath = NewType("MullPath", str)
-# A line's number in a source file, counted from 1, a column's number on that
-# line, counted from 1, and the text of that line.
-LineNumber = NewType("LineNumber", int)
+# A column's number on its line, counted from 1.
 ColumnNumber = NewType("ColumnNumber", int)
-SourceLine = NewType("SourceLine", str)
 # A mutant's identifier as Mull writes it, and what became of it: killed, survived or timed out.
 MutantId = NewType("MutantId", str)
 MutantStatus = NewType("MutantStatus", str)
-# Reads a line of a repository-relative file.
-type LineReader = Callable[[RelPath, LineNumber], SourceLine]
 
 
 class MutantStart(TypedDict):

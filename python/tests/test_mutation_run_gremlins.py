@@ -57,13 +57,19 @@ from tools.mutation_go_report import (
     GoMutant,
     GoMutants,
     GremlinsStatus,
-    LineNumber,
-    MutatorName,
     PackageFile,
-    SourceLine,
     spell_gremlins_report,
 )
-from tools.mutation_report import MutantCount, MutationReport, Observed, load_spec
+from tools.mutation_report import (
+    LineNumber,
+    MutantCount,
+    MutationReport,
+    MutatorName,
+    Observed,
+    RowText,
+    SourceLine,
+    load_spec,
+)
 
 from aletheia.common_types import Prose
 
@@ -567,10 +573,10 @@ def test_the_survivor_rows_are_read_from_the_lane_s_report(tmp_path: Path) -> No
 
 
 _RECORDED: Final[LedgerRow] = {
-    "mutator": "INVERT_LOGICAL",
-    "file": "go/aletheia/client.go",
-    "text": "if a && b {",
-    "count": 1,
+    "mutator": MutatorName("INVERT_LOGICAL"),
+    "file": _CLIENT_PATH,
+    "text": RowText("if a && b {"),
+    "count": MutantCount(1),
 }
 
 

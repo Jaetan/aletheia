@@ -24,7 +24,8 @@ import logging
 import os
 import sys
 from fractions import Fraction
-from typing import TYPE_CHECKING, NamedTuple, Never, NewType
+from pathlib import Path
+from typing import NamedTuple, Never, NewType
 
 import pytest
 from _cli_check_helpers import FFI_LIB, dbc_text, never_exceeds_yaml, run_captured, skip_without_ffi
@@ -45,6 +46,7 @@ from _stand_in import (
     stand_in_kernel,
 )
 
+import aletheia
 from aletheia import (
     AletheiaClient,
     FFIBackend,
@@ -58,9 +60,6 @@ from aletheia.checks import signal
 from aletheia.client._enrichment import format_rational
 from aletheia.client._ffi import RuntimeOverride, rts_arguments, take_error_envelope
 from aletheia.common_types import CoreCount, Prose
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 # A program run in a process of its own by this interpreter, and one word of its command line.
 ProgramSource = NewType("ProgramSource", str)
@@ -80,11 +79,24 @@ def _run(program: ProgramSource, *args: ProgramArgument) -> tuple[list[Prose], l
     skip_without_ffi()
     env = dict(os.environ)
     env["ALETHEIA_LIB"] = str(FFI_LIB)
-    done = run_captured([sys.executable, "-c", program, *args], env, cwd=FFI_LIB.parent)
+    # The child starts in this test's working folder and imports the package
+    # from there, as this test does: ``python/``, or in the mutation lane
+    # mutmut's copy, whose settings mutmut's stats run reads in every process.
+    done = run_captured([sys.executable, "-c", program, *args], env, cwd=Path.cwd())
     assert done.returncode == 0, f"exit={done.returncode}\n{done.stdout}{done.stderr}"
     return [Prose(line) for line in done.stdout.splitlines()], [
         Prose(line) for line in done.stderr.splitlines()
     ]
+
+
+_ITS_PACKAGE = ProgramSource("import aletheia\nprint(aletheia.__file__)\n")
+
+
+@pytest.mark.process("the package a new interpreter imports shows only in a process of its own")
+def test_a_child_imports_the_package_this_test_imports() -> None:
+    """A program run in a process of its own reads the package under test, not another one."""
+    out, _ = _run(_ITS_PACKAGE)
+    assert out == [Prose(aletheia.__file__)]
 
 
 _DEFAULT_CHECKS_AFTER_A_START = ProgramSource(

@@ -29,10 +29,20 @@ from _planted_document import refusal_of
 from _processes import CommandWord
 from _scratch_copies import install as install_copies
 
-from tools import mutation_run, mutation_rust
+from tools import mutation_report, mutation_run, mutation_rust
+from tools._common import RelPath
 from tools._documents import DocumentShapeError, ItemPlace
 from tools.mutation_go import ShortSha
-from tools.mutation_report import MutantCount, MutationReport, Observed
+from tools.mutation_report import (
+    LineNumber,
+    MutantCount,
+    MutationReport,
+    MutatorName,
+    Observed,
+    RowText,
+    SourceLine,
+    SurvivorKey,
+)
 
 from aletheia.common_types import Prose
 
@@ -42,7 +52,7 @@ if TYPE_CHECKING:
     from _scratch_copies import ScratchCopies
 
     from tools._documents import Step
-    from tools.mutation_report import BindingSpec
+    from tools.mutation_report import BindingSpec, LineReader
 
 
 def _mutant(file: str, line: int, name: str, summary: str) -> dict[str, object]:
@@ -93,9 +103,9 @@ def _tree(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _read_line(root: Path) -> Callable[[str, int], str]:
-    def read(file: str, line: int) -> str:
-        return (root / file).read_text(encoding="utf-8").split("\n")[line - 1]
+def _read_line(root: Path) -> LineReader:
+    def read(file: RelPath, line: LineNumber) -> SourceLine:
+        return SourceLine((root / file).read_text(encoding="utf-8").split("\n")[line - 1])
 
     return read
 
@@ -185,6 +195,42 @@ def test_survivors_are_keyed_on_the_mutation_and_the_source_line(tmp_path: Path)
     assert rows == {
         ("replace > with >= in frame_len", "rust/src/backend.rs", "if data.len() > MAX {"): 1,
         ("replace > with == in frame_len", "rust/src/backend.rs", "if data.len() > MAX {"): 1,
+    }
+
+
+def test_two_survivors_of_one_mutation_on_one_line_are_one_row_counted_twice(
+    tmp_path: Path,
+) -> None:
+    """A line holding the operator twice gives two mutants of one name, and its row counts both."""
+    twice = {
+        "outcomes": [
+            _mutant("src/backend.rs", 2, "replace > with >= in frame_len", "MissedMutant"),
+            _mutant("src/backend.rs", 2, "replace > with >= in frame_len", "MissedMutant"),
+        ]
+    }
+    rows = mutation_rust.outcomes_survivor_rows(twice, _read_line(_tree(tmp_path)))
+    row = SurvivorKey(
+        MutatorName("replace > with >= in frame_len"),
+        RelPath("rust/src/backend.rs"),
+        RowText("if data.len() > MAX {"),
+    )
+    assert rows == {row: MutantCount(2)}
+
+
+def test_a_written_outcomes_file_reads_each_survivors_line_from_the_tree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The lane keys a survivor by its line's text, read from the repository's own file."""
+    _tree(tmp_path)
+    outcomes = tmp_path / mutation_rust.OUTCOMES
+    outcomes.parent.mkdir(parents=True)
+    _ = outcomes.write_text(json.dumps(_OUTCOMES), encoding="utf-8")
+    monkeypatch.setattr(mutation_report, "REPO_ROOT", tmp_path)
+    line = RowText("if data.len() > MAX {")
+    file = RelPath("rust/src/backend.rs")
+    assert mutation_rust.rust_survivor_rows(tmp_path) == {
+        SurvivorKey(MutatorName("replace > with >= in frame_len"), file, line): MutantCount(1),
+        SurvivorKey(MutatorName("replace > with == in frame_len"), file, line): MutantCount(1),
     }
 
 

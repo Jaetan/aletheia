@@ -35,9 +35,10 @@ _WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "pr-
 _LANE_JOB = "mutation-lane"
 _SWEEP_STEP = "Mutation testing (${{ matrix.lane }})"
 
-# What a lane runs whatever its scope: the steps that reach the decision, and
-# the steps that report.  Everything else is toolchain, and reads the decision;
-# the sweep reads it to run where it sweeps nothing (``_SWEEP_CONDITION``).
+# What a lane runs whatever its scope: the steps that reach the decision.
+# Everything else reads the decision: the toolchain, the sweep to run where it
+# sweeps nothing (``_SWEEP_CONDITION``), and the upload to pass over the one
+# lane that then has no report (``_UPLOAD_CONDITION``).
 # A step added here is a step whose minutes every lane pays.
 _UNGATED_STEPS = (
     "Checkout (full history)",
@@ -45,7 +46,6 @@ _UNGATED_STEPS = (
     "Ensure a local `main` ref for `git diff main...HEAD`",
     "Create the dev venv with the [mutation] extra (mutmut)",
     "Does this lane's binding sweep on this diff?",
-    "Upload the lane's reports",
 )
 
 # The sweep runs where the scope sweeps nothing, and otherwise once the lane's
@@ -55,6 +55,11 @@ _SWEEP_CONDITION = (
     "${{ !cancelled() && matrix.stage != 'census'"
     " && (env.LANE_SWEEPS == '0' || steps.ready.outcome == 'success') }}"
 )
+
+# A lane uploads its reports whatever became of its sweep.  The census lane runs
+# no sweep, so where its gate's pin did not move it wrote no report, and an
+# upload that finds no file warns.
+_UPLOAD_CONDITION = "${{ always() && (matrix.stage != 'census' || env.LANE_SWEEPS != '0') }}"
 
 type Step = dict[str, object]
 
@@ -77,8 +82,8 @@ def _gated_steps() -> list[tuple[str, Step]]:
     return [(str(step["name"]), step) for step in _steps() if _reads_the_scope(step)]
 
 
-def test_the_steps_a_lane_runs_whatever_its_scope_are_the_ones_that_decide_and_report() -> None:
-    """Every other step is toolchain, and reads the decision.
+def test_the_steps_a_lane_runs_whatever_its_scope_are_the_ones_that_decide() -> None:
+    """Every other step reads the decision.
 
     A toolchain step with no condition costs its minutes on every lane.  Stated
     as the complement, because the list of things that install is one a
@@ -113,7 +118,7 @@ def test_a_cache_save_reads_the_scope_its_restore_read() -> None:
 
 
 def test_the_sweep_itself_is_never_gated_on_the_scope() -> None:
-    """The lane runs the runner, reports and uploads whatever its scope.
+    """A lane that sweeps runs the runner, reports and uploads whatever its scope.
 
     A sweep gated on the scope would leave the required check reported by a job
     that ran nothing, and the C++ merge with a leg's reports missing.  It waits
@@ -122,8 +127,7 @@ def test_the_sweep_itself_is_never_gated_on_the_scope() -> None:
     sweep = next(step for step in _steps() if str(step.get("name")) == _SWEEP_STEP)
     assert _condition(sweep) == _SWEEP_CONDITION
     uploads = [step for step in _steps() if str(step.get("uses", "")).startswith("actions/upload")]
-    assert uploads, "the lane uploads nothing"
-    assert all(_condition(step) == "${{ always() }}" for step in uploads)
+    assert [_condition(step) for step in uploads] == [_UPLOAD_CONDITION]
 
 
 def test_the_lane_asks_the_tool_and_asks_it_before_it_installs() -> None:

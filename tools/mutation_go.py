@@ -586,7 +586,7 @@ def sweep_report(
     )
 
 
-def go_survivor_rows(artifact_dir: Path) -> collections.Counter[SurvivorKey] | None:
+def go_survivor_rows(artifact_dir: Path) -> dict[SurvivorKey, MutantCount] | None:
     """Read the Go sweep's survivor rows from its report, if it left one that reads."""
     mutants = read_gremlins_report(artifact_dir / GO_REPORT)
     return survivor_rows(mutants) if isinstance(mutants, tuple) else None

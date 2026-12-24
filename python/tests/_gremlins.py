@@ -31,13 +31,17 @@ from tools.mutation_go import (
 from tools.mutation_go_report import (
     GoMutant,
     GremlinsStatus,
-    LineNumber,
-    MutatorName,
     PackageFile,
-    SourceLine,
     spell_gremlins_report,
 )
-from tools.mutation_report import MutantCount, MutationReport, Observed
+from tools.mutation_report import (
+    LineNumber,
+    MutantCount,
+    MutationReport,
+    MutatorName,
+    Observed,
+    SourceLine,
+)
 
 from aletheia.common_types import Prose
 

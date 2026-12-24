@@ -155,6 +155,23 @@ What fails the lane:
   which fails the lane.  The mutants mutmut ran are read from
   its `.meta` files, held first to the count its summary prints, so a reading
   that finds fewer fails rather than checking nothing.
+- **Preflight (Python)**: a test that fails or skips in mutmut's copy of
+  `python/` kills no mutant, and no count of the sweep shows it.  mutmut's
+  first test run, its stats run, runs the lane's selection from the copy.  So
+  the witness runs the same selection from `python/` before it, and compares
+  the two.  Its pytest plugin writes each test's outcome to
+  `python-witness/tree.outcomes` and `python-witness/copy.outcomes`.  A
+  pytest session that a test starts in a process of its own writes its
+  tests' outcomes to the same file.  mutmut gives its stats run `-x`, which
+  stops it at the first failure, and pytest runs no test when it cannot
+  import a module.  The plugin lifts both stops, so the record names every
+  failure.  The witness then writes
+  `python-witness/preflight.findings`, with a line for each test that fails
+  in either run, skips in the copy alone or never runs there.  A run that
+  saw no test, or exited other than 0, gets a line too.  A finding stops
+  mutmut there, and the lane fails naming each line.  The lane also fails
+  where the record is missing: a mutmut that stops calling the stats run
+  the witness wraps then cannot switch the preflight off unseen.
 - **Kill routes (C++, gated)**: Mull's SQLite report keeps each
   mutant's exit status and the test binary's output, and the runner reads
   from them what ended every run: a test's assertion, which Catch2's failure
@@ -195,6 +212,15 @@ What fails the lane:
   suppresses, one whose test run reached no verdict, on a signal among others,
   and a kill that did not repeat end the lane in an error that names each,
   whatever the record says.  No comment closes a survivor.
+- **Mutants with no tests (Python, gated)**: mutmut's stats run records which
+  tests reach each function, and each mutant then runs against those tests
+  alone.  A mutant of a function that no test reaches gets the status
+  `no tests`, neither killed nor survived.  The Python baseline records their
+  count as `not_covered`, and the lane holds it both ways, as it holds the Go
+  lane's.  The lane's log names each such mutant.  mutmut credits a test only
+  with the functions that the test reaches in its own process.  A test that
+  runs the code in a process it starts gets no credit.  So a function that
+  only such a test reaches needs a test that reaches it in its own process.
 - **The unobserved ledger (C++, gated)**: those kills are recorded in the C++
   baseline as `unobserved_ledger`, a row per mutator, repository-relative file,
   source-line text, route and refused invariant, with the count of mutants
@@ -273,13 +299,29 @@ Python lane cannot see, and `tools/check_mutmut_operators.py`, which runs when
 the mutmut pin moves, holds the pinned version to that list, so a release that
 gains an operator re-opens the row rather than counting silently.
 
-The lane's witness and its checks read five things of mutmut's: the
-`mutant_name` parameter of `PytestRunner.run_tests`, the `.meta` files'
-`exit_code_by_key`, what its exits mean, the count its progress line prints,
-and where `log_to_file` writes.  `tools/check_mutmut_witness.py`, which runs
-when the pin, the witness or the lane runner moves, asks each of mutmut's own
-code in a scratch project, so a patched or upgraded mutmut that moved one
-fails there, naming it, before a sweep relies on it.
+The lane's witness and its checks read these facts of mutmut's:
+
+- The `mutant_name` parameter of `PytestRunner.run_tests`.
+- The listing `collect_source_file_mutation_data`, which mutmut's run looks
+  up as it runs and which gives each mutant with its file's data and its
+  exit.  A shard's deal keeps every N-th mutant of it.
+- The `.meta` files' `exit_code_by_key`.
+- What its exits mean.
+- The count its progress line prints.
+- Where `log_to_file` writes.
+- The test runner's `run_stats`, which the fork server's stats run asks and
+  the witness wraps with its preflight.
+- Exit 1, which stops the sweep where the stats run answers 1, as the
+  preflight's wrapper does on a finding.
+- The words `run_stats` hands pytest, which less `-x` are the words of the
+  preflight's run from `python/`.
+- The lines its `results` command prints, `    <mutant>: <status>` for each
+  mutant not killed.
+
+`tools/check_mutmut_witness.py`, which runs when the pin, the gate, the
+witness, the Python lane module or the lane runner moves, asks each of
+mutmut's own code in a scratch project, so a patched or upgraded mutmut that
+moved one fails there, naming it, before a sweep relies on it.
 
 ### Go: `gremlins`
 

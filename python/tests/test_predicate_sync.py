@@ -16,15 +16,13 @@ parse at runtime.
 """
 
 import re
-from pathlib import Path
 
 import pytest
+from _repo_root import REPO_ROOT
 
 from aletheia.types import PredicateType
 
-_AGDA_FILE = (
-    Path(__file__).resolve().parents[2] / "src" / "Aletheia" / "LTL" / "JSON" / "Format.agda"
-)
+_AGDA_FILE = REPO_ROOT / "src" / "Aletheia" / "LTL" / "JSON" / "Format.agda"
 _AGDA_FILE_MISSING = not _AGDA_FILE.exists()
 _SKIP_REASON = (
     "Agda source required for PredicateType drift test but not at "

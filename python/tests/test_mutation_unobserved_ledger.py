@@ -12,21 +12,29 @@ refuses a row whose line the tree no longer holds.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import pytest
 import yaml
 
 from tools import mutation_run
+from tools._common import RelPath
 from tools.check_mutation_setup import ledger_rows_still_name_their_line
 from tools.mutation_cpp import unobserved_kill_rows
-from tools.mutation_cpp_elements import LineNumber, SourceLine
+from tools.mutation_cpp_elements import MutantId
 from tools.mutation_report import (
     SPEC_PATH,
     Baseline,
     BindingSpec,
     DriftEntry,
+    KillRoute,
+    LineNumber,
+    MutantCount,
     MutationReport,
+    MutatorName,
+    Refusal,
+    RowText,
+    SourceLine,
     UnobservedKey,
     UnobservedRow,
     unobserved_ledger_to_rows,
@@ -34,22 +42,20 @@ from tools.mutation_report import (
 )
 from tools.mutation_routes import Ending
 
-if TYPE_CHECKING:
-    from tools._common import RelPath
-
-_GUARD = "cxx_replace_scalar_call:/t/cpp/src/excel.cpp:214:12:214:14:4aafce37.0"
-_CLONE = "cxx_replace_scalar_call:/t/cpp/src/excel.cpp:214:12:214:14:4aafce37.1"
-_SIGNAL = "cxx_ne_to_eq:/t/cpp/src/dbc.cpp:71:15:71:17:47616a88.0"
-_SEEN = "cxx_add_to_sub:/t/cpp/src/client.cpp:350:54:350:55:5eb68e41.0"
-_PAST_THE_END = "attempt to dereference a past-the-end iterator."
+_GUARD = MutantId("cxx_replace_scalar_call:/t/cpp/src/excel.cpp:214:12:214:14:4aafce37.0")
+_CLONE = MutantId("cxx_replace_scalar_call:/t/cpp/src/excel.cpp:214:12:214:14:4aafce37.1")
+_SIGNAL = MutantId("cxx_ne_to_eq:/t/cpp/src/dbc.cpp:71:15:71:17:47616a88.0")
+_SEEN = MutantId("cxx_add_to_sub:/t/cpp/src/client.cpp:350:54:350:55:5eb68e41.0")
+_PAST_THE_END = Refusal("attempt to dereference a past-the-end iterator.")
+_CHECK, _TEST, _FAULT = KillRoute("check"), KillRoute("test"), KillRoute("fault")
 
 _ROW: UnobservedRow = {
-    "mutator": "cxx_replace_scalar_call",
-    "file": "cpp/src/excel.cpp",
-    "text": "if (it == cells.end())",
-    "route": "check",
+    "mutator": MutatorName("cxx_replace_scalar_call"),
+    "file": RelPath("cpp/src/excel.cpp"),
+    "text": RowText("if (it == cells.end())"),
+    "route": _CHECK,
     "refused": _PAST_THE_END,
-    "count": 1,
+    "count": MutantCount(1),
 }
 
 
@@ -66,8 +72,11 @@ def _read_line(file: RelPath, line: LineNumber) -> SourceLine:
 def test_a_mutant_a_test_observed_in_any_lane_is_not_a_row() -> None:
     """The route is attributed across the lanes first, and only a check or a fault is recorded."""
     lanes = [
-        {_GUARD: Ending("check", _PAST_THE_END), _SEEN: Ending("check", "__count <= size()")},
-        {_GUARD: Ending("check", _PAST_THE_END), _SEEN: Ending("test", "")},
+        {
+            _GUARD: Ending(_CHECK, _PAST_THE_END),
+            _SEEN: Ending(_CHECK, Refusal("__count <= size()")),
+        },
+        {_GUARD: Ending(_CHECK, _PAST_THE_END), _SEEN: Ending(_TEST, Refusal(""))},
     ]
     rows = unobserved_kill_rows(lanes, _read_line)
     assert list(rows) == [
@@ -83,15 +92,15 @@ def test_a_mutant_a_test_observed_in_any_lane_is_not_a_row() -> None:
 
 def test_the_instantiations_of_one_template_are_one_row_with_their_count() -> None:
     """Mull names each clone of a template's mutant apart; they share a line and a claim."""
-    lanes = [{_GUARD: Ending("check", _PAST_THE_END), _CLONE: Ending("check", _PAST_THE_END)}]
+    lanes = [{_GUARD: Ending(_CHECK, _PAST_THE_END), _CLONE: Ending(_CHECK, _PAST_THE_END)}]
     assert list(unobserved_kill_rows(lanes, _read_line).values()) == [2]
 
 
 def test_a_row_carries_the_route_and_the_refusal_apart() -> None:
     """A signal records no refusal, and a check records the invariant it reported."""
-    lanes = [{_GUARD: Ending("check", _PAST_THE_END), _SIGNAL: Ending("fault", "")}]
+    lanes = [{_GUARD: Ending(_CHECK, _PAST_THE_END), _SIGNAL: Ending(_FAULT, Refusal(""))}]
     rows = unobserved_kill_rows(lanes, _read_line)
-    assert {(key[0], key[3], key[4]) for key in rows} == {
+    assert {(key.mutator, key.route, key.refused) for key in rows} == {
         ("cxx_replace_scalar_call", "check", _PAST_THE_END),
         ("cxx_ne_to_eq", "fault", ""),
     }
@@ -103,6 +112,12 @@ def test_a_ledger_round_trips_through_its_rows() -> None:
     assert unobserved_rows_to_ledger(rows) == [_ROW]
 
 
+def test_a_ledger_row_counts_each_of_its_mutants() -> None:
+    """A recorded row of two mutants reads back as two on its line."""
+    rows = unobserved_ledger_to_rows([{**_ROW, "count": MutantCount(2)}])
+    assert list(rows.values()) == [MutantCount(2)]
+
+
 def _bindings(ledger: list[UnobservedRow] | None) -> dict[str, BindingSpec]:
     baseline: Baseline = {"survivors": 0}
     if ledger is not None:
@@ -110,7 +125,9 @@ def _bindings(ledger: list[UnobservedRow] | None) -> dict[str, BindingSpec]:
     return {"cpp": {"tool": "mull", "baseline": baseline}}
 
 
-def _drift(rows: dict[UnobservedKey, int] | None, ledger: list[UnobservedRow] | None) -> DriftEntry:
+def _drift(
+    rows: dict[UnobservedKey, MutantCount] | None, ledger: list[UnobservedRow] | None
+) -> DriftEntry:
     return mutation_run.drift_for(
         MutationReport("cpp", "mull", 10, 0, ""), _bindings(ledger), None, rows
     )
@@ -135,7 +152,7 @@ def test_a_count_that_grew_on_a_recorded_line_fails_the_lane() -> None:
     """The count is part of the claim: a second mutant of that line is a second gap."""
     grown = dict(unobserved_ledger_to_rows([_ROW]))
     for key in grown:
-        grown[key] = 2
+        grown[key] = MutantCount(2)
     entry = _drift(grown, [_ROW])
     assert entry["status"] == "regression"
     assert entry.get("unrecorded_unobserved_kills") == [{**_ROW, "count": 1}]
@@ -155,13 +172,17 @@ def _spec(row: UnobservedRow, ledger: str = "unobserved_ledger") -> dict[str, ob
 
 def test_a_row_whose_line_the_tree_still_holds_passes_the_static_gate() -> None:
     """The recorded text is sought in the recorded file, stripped, anywhere in it."""
-    row: UnobservedRow = {**_ROW, "file": "cpp/src/excel.cpp", "text": "if (it == cells.end())"}
+    row: UnobservedRow = {
+        **_ROW,
+        "file": RelPath("cpp/src/excel.cpp"),
+        "text": RowText("if (it == cells.end())"),
+    }
     assert not ledger_rows_still_name_their_line(_spec(row))
 
 
 def test_a_reworded_line_fails_the_static_gate() -> None:
     """The one drift nothing else notices: the row goes on claiming a line that is gone."""
-    row: UnobservedRow = {**_ROW, "text": "if (it == cells.cend())"}
+    row: UnobservedRow = {**_ROW, "text": RowText("if (it == cells.cend())")}
     failures = ledger_rows_still_name_their_line(_spec(row))
     assert len(failures) == 1
     assert "holds no line reading" in failures[0]
@@ -169,7 +190,7 @@ def test_a_reworded_line_fails_the_static_gate() -> None:
 
 def test_a_renamed_file_fails_the_static_gate() -> None:
     """A row against a source the tree no longer has records nothing about the tree."""
-    row: UnobservedRow = {**_ROW, "file": "cpp/src/excel_reader.cpp"}
+    row: UnobservedRow = {**_ROW, "file": RelPath("cpp/src/excel_reader.cpp")}
     failures = ledger_rows_still_name_their_line(_spec(row))
     assert len(failures) == 1
     assert "is not a file of the tree" in failures[0]
@@ -178,7 +199,7 @@ def test_a_renamed_file_fails_the_static_gate() -> None:
 @pytest.mark.parametrize("ledger", ["survivors_ledger", "unobserved_ledger"])
 def test_every_ledger_is_held_to_its_lines(ledger: str) -> None:
     """Every ledger's rows carry the same exposure and are checked the same way."""
-    row: UnobservedRow = {**_ROW, "text": "a line no source of this tree has"}
+    row: UnobservedRow = {**_ROW, "text": RowText("a line no source of this tree has")}
     assert len(ledger_rows_still_name_their_line(_spec(row, ledger))) == 1
 
 

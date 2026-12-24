@@ -26,13 +26,12 @@ from tools.mutation_cpp_census import (
 from tools.mutation_cpp_elements import (
     ColumnNumber,
     ElementsFile,
-    LineNumber,
     MullPath,
     MutantId,
     MutantStatus,
-    MutatorName,
 )
 from tools.mutation_cpp_pointer_calls import POINTER_CALL_MUTATOR
+from tools.mutation_report import LineNumber, MutatorName
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

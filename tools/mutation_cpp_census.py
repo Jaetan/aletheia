@@ -28,7 +28,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, NewType
 
-from tools.mutation_cpp_elements import MullPath, MutatorName, repo_relative
+from tools.mutation_cpp_elements import MullPath, repo_relative
+from tools.mutation_report import MutatorName
 
 from aletheia.common_types import Prose
 
@@ -36,7 +37,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from tools._common import RelPath
-    from tools.mutation_cpp_elements import ColumnNumber, ElementsFiles, LineNumber, MutantId
+    from tools.mutation_cpp_elements import ColumnNumber, ElementsFiles, MutantId
+    from tools.mutation_report import LineNumber
 
 BOOL_CALL_MUTATOR = MutatorName("cxx_replace_bool_call_true")
 SCALAR_CALL_MUTATOR = MutatorName("cxx_replace_scalar_call")
