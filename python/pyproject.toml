@@ -87,7 +87,7 @@ dev = [
     # parser reads a document is version-specific, so the bound is the major line
     # the gates were checked on; pytest-markdown-docs requires a markdown-it-py
     # below 4 as well, so the line moves once it allows the next.
-    "markdown-it-py>=3.0.0,<4",
+    "markdown-it-py>=4.4.0,<5",
     # packaging is the reader of PEP 508 requirements and PEP 440 versions that
     # pip itself uses: tools/_manifests.py reads each requirement of this file
     # with it, and tools/check_venv_ranges.py holds what this venv installs to
