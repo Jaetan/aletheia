@@ -1,9 +1,9 @@
 id: R24
 fork_point: 99d4d7f
 fork_date: '2026-06-20'
-merge_commit: null
-merge_date: null
-status: open
+merge_commit: '551b0330'
+merge_date: '2026-06-21'
+status: merged
 raw_findings_count: 15
 closed_findings_count: 10
 agent_fleet:

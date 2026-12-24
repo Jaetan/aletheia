@@ -1,0 +1,23 @@
+id: R25
+fork_point: c916d27b
+fork_date: "2026-06-22"
+merge_commit: c667e0a5
+merge_date: "2026-07-07"
+status: merged
+raw_findings_count: 80         # the filings the proof pass kept: 71 of round 1, 9 of round 2
+closed_findings_count: 0       # none is recorded under findings/
+agent_fleet:
+  - round1-finder-cells        # 24: four bindings by five lenses, and four across the bindings
+  - round2-gap-closer-cells    # 8
+notes: |
+  Adversarial review of the Python, Go, C++ and Rust bindings, in two rounds.
+  Its findings are not under findings/, so the reports that count findings
+  leave them out: round1_findings.json and round2_findings.json hold them,
+  sorted by eight axes of the review's own rather than the numbered categories,
+  and FINAL_report.md ranks the fixes.
+
+  The reports keep no count of what the finders raised before the proof pass.
+  The filings hold some defects more than once; FINAL_report.md says which.
+
+  The fixes shipped as pull requests from #80 to #164.  merge_commit is the
+  last of them.

@@ -22,7 +22,7 @@ Whether a subject owes the CHANGELOG an entry is one table (``owed_entry``):
   reverts, which is not itself a revert (re-applying a change is that change's
   own subject), and it owes what that subject owes.
 * The breaking mark makes any subject owe an entry, with a BREAKING lead under
-  ``### Changed``, or ``### Removed`` when surface goes.
+  ``### Changed`` or ``### Fixed``, or ``### Removed`` when surface goes.
 * A pull request's branch edits the CHANGELOG only when its title owes it an
   entry, two titles apart, both owing none, each also the subject of a commit
   on the branch: the release preparation, ``chore(dist): prepare vX.Y.Z``,
@@ -127,7 +127,9 @@ _ENTRY_TYPES = {
     CommitType.FIX: Prose("### Fixed"),
     CommitType.PERF: Prose("### Changed"),
 }
-_BREAKING = Prose("a BREAKING lead under ### Changed, or ### Removed when surface goes")
+_BREAKING = Prose(
+    "a BREAKING lead under ### Changed or ### Fixed, or ### Removed when surface goes"
+)
 _TYPE_WORDS = frozenset(kind.value for kind in CommitType)
 _SCOPE_WORDS = frozenset(scope.value for scope in Scope)
 _SHAPE = re.compile(

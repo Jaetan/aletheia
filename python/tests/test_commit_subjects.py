@@ -40,7 +40,7 @@ from aletheia.common_types import Prose
 ADDED = Prose("### Added")
 FIXED = Prose("### Fixed")
 CHANGED = Prose("### Changed")
-BREAKING = Prose("a BREAKING lead under ### Changed, or ### Removed when surface goes")
+BREAKING = Prose("a BREAKING lead under ### Changed or ### Fixed, or ### Removed when surface goes")
 OFF_SHAPE = Refusal(Prose("it does not read `type(scope)!: text`"))
 ENTRY_TYPES = [CommitType.FEAT, CommitType.FIX, CommitType.PERF]
 QUIET_TYPES = [
