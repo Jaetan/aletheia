@@ -1,7 +1,9 @@
 id: R26
 fork_point: 3776e8f9
 fork_date: "2026-07-07"
-status: open
+merge_commit: cb07ca0a
+merge_date: "2026-07-08"
+status: merged
 raw_findings_count: 0
 closed_findings_count: 0
 agent_fleet:

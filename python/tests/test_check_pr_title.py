@@ -158,7 +158,8 @@ def test_a_changed_cpp_layout_record_under_the_breaking_mark_passes(
     assert _check(repo, monkeypatch, Prose("fix(cpp)!: the client holds a latch")) == 0
     assert capsys.readouterr().out == (
         "check-pr-title: ok ('fix(cpp)!: the client holds a latch' owes a BREAKING lead "
-        + "under ### Changed, or ### Removed when surface goes; the branch edits CHANGELOG.md)\n"
+        + "under ### Changed or ### Fixed, or ### Removed when surface goes; the branch edits "
+        + "CHANGELOG.md)\n"
     )
 
 
