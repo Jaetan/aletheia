@@ -10,14 +10,16 @@ cannot search.
 from __future__ import annotations
 
 import re
-from pathlib import Path
-from typing import NamedTuple, NewType, TypedDict, cast
+from typing import TYPE_CHECKING, NamedTuple, NewType, TypedDict, cast
 
 import yaml
+from _repo_root import REPO_ROOT
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 from tools._common import EnvName, EnvValue
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 
 # A workflow file's text, a step's shell text, its action reference, its if:

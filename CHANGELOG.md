@@ -357,6 +357,37 @@ The format follows [Keep a Changelog 1.1.0][kac] and the project adheres to
 
 ### Fixed
 
+- **An error frame in a candump log is not read as data.** Nor does an `.asc`
+  log lose its first frame when its header has no `internal events logged`
+  line. The `[can]` extra needs python-can 4.7.0.
+
+- **`on_error="raise"` raises on a cut log (BREAKING).** A cut text line, or a
+  `.blf` log not the size its header records, gave wrong or missing frames.
+
+- **`on_error="skip"` leaves out a frame whose byte count no CAN frame has.**
+  Such a frame ended the whole load.
+
+- **A compressed log cut before its end marker raises `ValueError` (BREAKING).**
+  It raised `EOFError`, and `aletheia check` crashed with a traceback.
+
+- **A `.blf` log the log library cannot read raises `ValueError` (BREAKING).**
+  It raised the library's errors, and `aletheia check` crashed with a traceback.
+
+- **A `.blf` log whose objects break raises `ValueError` (BREAKING).** A damaged
+  object type or header size gave no frame, without a word.
+
+- **A damaged size in a `.blf` log asks for no more memory than the log holds.**
+  The log library asked for up to 4 GiB, and a reader short of memory failed.
+
+- **`run_checks` refuses a log that gives no frame (BREAKING).** It raises
+  `ValueError`, and `aletheia check` exits 2, where every check passed.
+
+- **A CAN log's extension is read in any case.** A log named `data.ASC` was
+  refused, though the log library reads it.
+
+- **`aletheia check` stops at damage or a cut the log shows (BREAKING).** It
+  exits 2, where it read past the damage and could report all checks passed.
+
 - **A damaged Python install config is named.** When `aletheia._install_config`
   holds no library path, the loader raises `FFIError` with the command that
   writes the file again, instead of an `AttributeError`.

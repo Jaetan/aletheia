@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2025 Nicolas Pelletier
 # SPDX-License-Identifier: BSD-2-Clause
-"""The Python mutation lane's shards: which mutants each runs, and the proof that they add up.
+"""The Python mutation lane: its shards, and its checks of what the witness recorded.
 
 mutmut cuts no shards of its own, so the witness deals them
 (``tools/mutation_witness.py --shard``): every shard makes every mutant and
@@ -16,19 +16,24 @@ made, its census, and the mutants it judged, both read from mutmut's
 the shards to that: every shard once, all of one commit, one census, and each
 having judged exactly its deal of it, so together they judged every mutant
 once and the sums of their counts are a whole sweep's.
+
+The lane's checks of a sweep read what the witness wrote beside it: its
+preflight's findings, the tally of the runs it saw, held to mutmut's own
+count, and each run whose heap lay below 2^32.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, TypedDict, cast
 
 from tools._documents import DocumentShapeError, integer, table
 from tools.mutation_go import Binding, ShortSha
 from tools.mutation_report import ArtifactName, one_file
-from tools.mutation_witness import MutantName
+from tools.mutation_witness import LOW_HEAP_SUFFIX, PREFLIGHT_FILE, TALLY_FILE, MutantName
 
 from aletheia.common_types import ExitStatus, Prose
 
@@ -139,6 +144,95 @@ def read_exits(mutants: Path) -> dict[MutantName, ExitStatus | None]:
             msg = f"{meta}: {refused}"
             raise DocumentShapeError(msg) from refused
     return exits
+
+
+# A mutant's run that raises exits 255, which mutmut files as a timeout and
+# keeps nothing of, and one that ends its process leaves only its exit status:
+# the witness writes what each did under this directory of the lane's artifacts
+# (tools/mutation_witness.py).
+PYTHON_WITNESS_DIR = "python-witness"
+
+# The exits mutmut files a mutant under without forking a run for it: no tests
+# to run, skipped, and caught by the type check.  One never checked has none.
+_NOT_RUN = frozenset({ExitStatus(33), ExitStatus(34), ExitStatus(37)})
+
+
+# mutmut's progress line, whose second number counts every mutant it judged.
+_MUTMUT_TOTAL = re.compile(r"(\d+)/(\d+)\s+🎉")
+
+
+def python_witness_refusal(artifact_dir: Path, mutants: Path, raw: Prose) -> Prose | None:
+    """Return why the witness's tally does not cover mutmut's runs, or None where it does.
+
+    mutmut's ``.meta`` files give each mutant's exit, and they are held first to
+    mutmut's own count: files naming fewer mutants than its summary counts
+    would hold the tally to fewer runs than there were.  Every exit but those of
+    ``_NOT_RUN`` and none comes from a child, which tallies its mutant before
+    its tests start, so a name missing from the tally is a run the witness did
+    not see, and it is off for every run like it.
+    """
+    totals = [int(line[2]) for line in _MUTMUT_TOTAL.finditer(raw)]
+    if not totals:
+        return Prose("mutmut printed no count to hold its .meta files to, so no run was checked")
+    total = totals[-1]
+    exits = read_exits(mutants)
+    if len(exits) < total:
+        return Prose(
+            f"mutmut's .meta files name {len(exits)} of the {total} mutants its summary "
+            + "counts, so the witness's tally was held to no run of the others"
+        )
+    ran = {name for name, code in exits.items() if code not in {None, *_NOT_RUN}}
+    tally = artifact_dir / PYTHON_WITNESS_DIR / TALLY_FILE
+    lines = tally.read_text(encoding="utf-8").splitlines() if tally.is_file() else []
+    missing = sorted(ran - {MutantName(line) for line in lines})
+    if not missing:
+        return None
+    return Prose(
+        f"the witness tallied no run of {len(missing)} mutants mutmut ran, so it is off "
+        + f"(tools/mutation_witness.py), first {', '.join(missing[:3])}"
+    )
+
+
+def python_preflight_refusal(artifact_dir: Path) -> Prose | None:
+    """Return what the witness's preflight found, or None where it found nothing.
+
+    The preflight holds mutmut's stats run, which runs the lane's selection in
+    mutmut's copy, to a run of it in the tree, and writes a line per test that
+    fails in either, skips in the copy alone or never runs there.  No record at
+    all means that no stats run ended under it: mutmut stopped earlier, or no
+    longer calls the stats run it wraps.
+    """
+    record = artifact_dir / PYTHON_WITNESS_DIR / PREFLIGHT_FILE
+    if not record.is_file():
+        return Prose(
+            "the witness's preflight left no record, so no test of the selection was checked "
+            + "in mutmut's copy (tools/mutation_witness.py)"
+        )
+    found = record.read_text(encoding="utf-8").splitlines()
+    if not found:
+        return None
+    return Prose(
+        "the witness's preflight stopped mutmut at its stats run, as the lane's tests "
+        + "do not all run in mutmut's copy:\n"
+        + "\n".join(found)
+    )
+
+
+def python_placement_refusal(artifact_dir: Path) -> Prose | None:
+    """Return why a mutant's run may have read an address a C int cut short, or None.
+
+    A run whose process's heap started below 2^32 as its tests ended left
+    ``<mutant>.heap``: there, an address that lost its high half can still name
+    its block, so a test may have passed on what crashes where it does not.
+    """
+    low = sorted((artifact_dir / PYTHON_WITNESS_DIR).glob(f"*{LOW_HEAP_SUFFIX}"))
+    if not low:
+        return None
+    return Prose(
+        f"{len(low)} mutants' runs ended with their heap below 2^32, where an address "
+        + "cut to 32 bits still names its block: mutmut must run under "
+        + f"tools/mutation_witness.py's PLACEMENT_ENV, first {low[0].stem}"
+    )
 
 
 def record_python_shard(

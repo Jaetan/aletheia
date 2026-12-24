@@ -11,7 +11,7 @@ Each refusal is staged by a fixture that breaks exactly the claim it holds.
 
 from __future__ import annotations
 
-from tools.mutation_report import MutantCount
+from tools.mutation_report import MutantCount, SourceLine
 from tools.mutation_rust import (
     CrateFile,
     ListedMutant,
@@ -74,7 +74,7 @@ def test_the_merged_outcomes_read_as_one_sweep_s_survivors() -> None:
     """The ledger reader takes the merged file unchanged: the one missed mutant is one row."""
     merged = merge_shard_outcomes([_A, _B], [_shard([_A], _CAUGHT), _shard([_B], _MISSED)])
     assert isinstance(merged, dict)
-    rows = outcomes_survivor_rows(merged, lambda _file, line: f"line {line}")
+    rows = outcomes_survivor_rows(merged, lambda _file, line: SourceLine(f"line {line}"))
     assert rows == {("replace 2", "rust/src/lib.rs", "line 2"): 1}
 
 

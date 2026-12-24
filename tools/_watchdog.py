@@ -30,19 +30,28 @@ import contextlib
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, NewType
 
-from tools._common import CommandWord, Descriptor, GraceSeconds, ProcessStatus, under_the_guard
+from tools._common import (
+    PYTEST_ROOT_ENV,
+    CommandWord,
+    Descriptor,
+    GraceSeconds,
+    ProcessStatus,
+    under_the_guard,
+)
 
 from aletheia.common_types import Prose
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
-    from pathlib import Path
+    from collections.abc import Callable, Generator, Sequence
     from typing import BinaryIO
 
 # A reading of the monotonic clock, or a stretch of it, in seconds; a line of a step's output, its
@@ -337,7 +346,33 @@ def run_watched(
     passed, and kills what is left of the group, since a guard can exit with
     its command, just after the stall, without stopping it.  A process outside
     the group can hold the output open: what it writes after the grace is cut.
+
+    The command's pytest sessions make their temporary folders in a folder of
+    the step's own (``PYTEST_ROOT_ENV``), removed when the step ends.
     """
+    with _pytest_root() as root:
+        return _watched(cmd, cwd=cwd, stop_fd=stop_fd, watch=watch, root=root)
+
+
+@contextlib.contextmanager
+def _pytest_root() -> Generator[Path]:
+    """Make a fresh folder for pytest's temporary folders, and remove it at the end."""
+    root = Path(tempfile.mkdtemp(prefix="pytest-root-"))
+    try:
+        yield root
+    finally:
+        shutil.rmtree(root)
+
+
+def _watched(
+    cmd: Sequence[CommandWord],
+    *,
+    cwd: Path | None,
+    stop_fd: Descriptor | None,
+    watch: StepWatch,
+    root: Path,
+) -> WatchedRun:
+    """Run ``cmd`` as :func:`run_watched` documents, its pytest sessions under ``root``."""
     watch_read, watch_write = _a_pipe()
     watched = (watch_read,) if stop_fd is None else (watch_read, stop_fd)
     try:
@@ -347,7 +382,7 @@ def run_watched(
             # Through a pipe a Python child holds what it prints in a block until the block fills,
             # so a tool's count, run-clang-tidy's ``[k/n]``, would reach the watchdog in bursts:
             # every Python child of the command writes each line as it prints it.
-            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            env={**os.environ, "PYTHONUNBUFFERED": "1", PYTEST_ROOT_ENV: str(root)},
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

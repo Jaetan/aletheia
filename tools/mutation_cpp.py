@@ -32,19 +32,13 @@ import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, cast
 
-from tools._common import RelPath, run_streaming, short_sha
+from tools._common import run_streaming, short_sha
 from tools._documents import DocumentShapeError
 from tools._resources import cpp_build_jobs
 from tools.cpp_scratch import reap_dead_scratch_dirs, scratch_root
 from tools.mutation_cpp_census import bool_call_refusal, identifier_refusal
 from tools.mutation_cpp_config import leg_config, leg_config_path
-from tools.mutation_cpp_elements import (
-    LineNumber,
-    MullPath,
-    SourceLine,
-    read_elements,
-    repo_relative,
-)
+from tools.mutation_cpp_elements import MullPath, read_elements, repo_relative
 from tools.mutation_cpp_legs import (
     CPP_ELEMENTS_REPORT,
     CPP_LEGS_ENV,
@@ -68,13 +62,19 @@ from tools.mutation_cpp_runs import (
 from tools.mutation_cpp_slices import CPP_SLICES
 from tools.mutation_report import (
     KillRoute,
+    LineNumber,
     MutantCount,
     MutationReport,
+    MutatorName,
     Observed,
+    Refusal,
+    RowText,
     SurvivorKey,
     UnobservedKey,
     UnobservedRow,
     load_spec,
+    mutant_counts,
+    repo_line,
     unobserved_ledger_to_rows,
     unobserved_rows_to_ledger,
 )
@@ -85,7 +85,8 @@ from aletheia.common_types import Prose
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from tools.mutation_cpp_elements import ElementsFiles, ElementsReport, LineReader
+    from tools.mutation_cpp_elements import ElementsFiles, ElementsReport, MutantId
+    from tools.mutation_report import LineReader
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -96,7 +97,7 @@ FULL_SCORE_PCT = 100
 
 def elements_survivor_rows(
     report: Mapping[str, object], read_line: LineReader
-) -> dict[SurvivorKey, int]:
+) -> dict[SurvivorKey, MutantCount]:
     """Collect the survivors of a Mull Elements report into rows.
 
     ``report`` is the parsed ``mutation-testing-elements`` JSON: ``files``
@@ -105,7 +106,7 @@ def elements_survivor_rows(
     its ``cpp/`` component; ``read_line(file, line)`` supplies the source line,
     which is stripped before it keys the row.
     """
-    rows: dict[SurvivorKey, int] = collections.Counter()
+    rows: collections.Counter[SurvivorKey] = collections.Counter()
     files = cast("Mapping[str, Mapping[str, object]]", report.get("files", {}))
     for path, entry in files.items():
         mutants = cast("list[Mapping[str, object]]", entry.get("mutants", []))
@@ -115,18 +116,19 @@ def elements_survivor_rows(
             file = repo_relative(MullPath(path))
             location = cast("Mapping[str, Mapping[str, int]]", mutant["location"])
             line = LineNumber(location["start"]["line"])
-            rows[(str(mutant["mutatorName"]), file, read_line(file, line).strip())] += 1
-    return rows
+            text = RowText(read_line(file, line).strip())
+            rows[SurvivorKey(MutatorName(str(mutant["mutatorName"])), file, text)] += 1
+    return mutant_counts(rows)
 
 
 # The routes a kill takes when no test observed it: the standard library's own
 # check and a bare signal.
-_UNOBSERVED_ROUTES: frozenset[str] = frozenset({"check", "fault"})
+_UNOBSERVED_ROUTES = frozenset(map(KillRoute, ("check", "fault")))
 
 
 def unobserved_kill_rows(
-    legs: Sequence[Mapping[str, Ending]], read_line: LineReader
-) -> dict[UnobservedKey, int]:
+    legs: Sequence[Mapping[MutantId, Ending]], read_line: LineReader
+) -> dict[UnobservedKey, MutantCount]:
     """Collect the kills no test observes by behaviour into rows.
 
     ``legs`` holds each leg's endings by mutant; the legs are disjoint, so a
@@ -141,7 +143,7 @@ def unobserved_kill_rows(
     instantiations of one template share a line and are one row with their
     count.
     """
-    rows: dict[UnobservedKey, int] = collections.Counter()
+    rows: collections.Counter[UnobservedKey] = collections.Counter()
     for mutant in {mutant for leg in legs for mutant in leg}:
         endings = [leg[mutant] for leg in legs if mutant in leg]
         route = next(r for r in KILL_ROUTES if r in {ending.route for ending in endings})
@@ -150,24 +152,19 @@ def unobserved_kill_rows(
         mutator, location = mutant.split(":", 1)
         path, line = location.split(":")[:2]
         file = repo_relative(MullPath(path))
-        refused = next((ending.refused for ending in endings if ending.refused), "")
-        rows[(mutator, file, read_line(file, LineNumber(int(line))).strip(), route, refused)] += 1
-    return rows
+        refused = next((ending.refused for ending in endings if ending.refused), Refusal(""))
+        text = RowText(read_line(file, LineNumber(int(line))).strip())
+        rows[UnobservedKey(MutatorName(mutator), file, text, route, refused)] += 1
+    return mutant_counts(rows)
 
 
-def _repo_line(file: RelPath, line: LineNumber) -> SourceLine:
-    """Read the ``line``-th line (1-based) of ``file`` under the repository root."""
-    with (REPO_ROOT / file).open(encoding="utf-8") as src:
-        return SourceLine(src.read().split("\n")[line - 1])
-
-
-def cpp_survivor_rows(artifact_dir: Path) -> dict[SurvivorKey, int] | None:
+def cpp_survivor_rows(artifact_dir: Path) -> dict[SurvivorKey, MutantCount] | None:
     """Read the C++ sweep's survivor rows from its Elements report, if it wrote one."""
     path = artifact_dir / CPP_ELEMENTS_REPORT
     if not path.is_file():
         return None
     elements = read_elements(json.loads(path.read_text(encoding="utf-8")))
-    return elements_survivor_rows(elements, _repo_line)
+    return elements_survivor_rows(elements, repo_line)
 
 
 def check_cpp_tools() -> tuple[str, str] | str:
@@ -332,7 +329,7 @@ CPP_ROUTES_REPORT = "cpp-routes.json"
 CPP_UNOBSERVED_REPORT = "cpp-unobserved.json"
 
 
-def cpp_endings(artifact_dir: Path, legs: Sequence[CppLeg]) -> list[dict[str, Ending]] | None:
+def cpp_endings(artifact_dir: Path, legs: Sequence[CppLeg]) -> list[dict[MutantId, Ending]] | None:
     """Read each leg's endings, or None where a leg wrote no SQLite report."""
     paths = [artifact_dir / f"{leg.report_name}.sqlite" for leg in legs]
     if not all(path.is_file() for path in paths):
@@ -340,7 +337,7 @@ def cpp_endings(artifact_dir: Path, legs: Sequence[CppLeg]) -> list[dict[str, En
     return [lane_endings(path) for path in paths]
 
 
-def cpp_unobserved_rows(artifact_dir: Path) -> dict[UnobservedKey, int] | None:
+def cpp_unobserved_rows(artifact_dir: Path) -> dict[UnobservedKey, MutantCount] | None:
     """Read the run's unobserved kills by identity, or None where the run wrote none.
 
     From the artifact the lane wrote rather than from the reports again, so
@@ -782,14 +779,14 @@ def _finish_cpp(
     routes = merge_endings(endings) if endings is not None else None
     # A mutant the runner ended at its cap is neither killed nor survived: the
     # census names it, and the drift gate refuses the sweep.
-    timeouts = routes["timeout"] if routes is not None else None
+    timeouts = routes[KillRoute("timeout")] if routes is not None else None
     killed = total - survived - (timeouts or 0)
     raw += "=== merged ===\n"
     raw += f"killed {killed}, survived {survived}, timed out {timeouts} of {total}\n"
     if endings is not None and routes is not None:
         (artifact_dir / CPP_ROUTES_REPORT).write_text(json.dumps(routes, indent=2))
         raw += "routes: " + ", ".join(f"{route} {count}" for route, count in routes.items()) + "\n"
-        unobserved = unobserved_rows_to_ledger(unobserved_kill_rows(endings, _repo_line))
+        unobserved = unobserved_rows_to_ledger(unobserved_kill_rows(endings, repo_line))
         (artifact_dir / CPP_UNOBSERVED_REPORT).write_text(json.dumps(unobserved, indent=2))
         raw += unobserved_summary(unobserved)
     runs = lane_runs(artifact_dir, legs)
@@ -800,7 +797,6 @@ def _finish_cpp(
     refusals = _census_refusals(cast("ElementsFiles", scored.get("files", {})))
     raw += "".join(f"{refused}\n" for refused in refusals)
     (artifact_dir / "cpp.raw.txt").write_text(raw)
-    census = None if routes is None else {KillRoute(r): MutantCount(c) for r, c in routes.items()}
     return MutationReport(
         "cpp",
         "mull",
@@ -810,14 +806,14 @@ def _finish_cpp(
         error="\n".join(refusals) if refusals else None,
         # Every mutant the runner made has a row, so a file with runs is a file
         # holding a mutant, whatever became of it.
-        observed=Observed(timeouts, routes=census, mutated_files=frozenset(runs)),
+        observed=Observed(timeouts, routes=routes, mutated_files=frozenset(runs)),
     )
 
 
 def _census_refusals(files: ElementsFiles) -> list[Prose]:
     """Hold the census to its three rules, and collect what each one refuses."""
     rulings = (
-        pointer_call_refusal(files, _repo_line),
+        pointer_call_refusal(files, repo_line),
         bool_call_refusal(files),
         identifier_refusal(files),
     )

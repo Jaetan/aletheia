@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2025 Nicolas Pelletier
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# Probes tools/_common.py.
+# Probes tools/_agda_lock.py.
 # Claim: the repo-wide Agda lock is not inherited by a process a tool starts,
 # so it frees when the tool dies even while that process runs on. A lock
 # descriptor a child inherited would keep the lock held under a dead recorded
@@ -36,9 +36,9 @@ tool = subprocess.Popen(
     [sys.executable, "-c", textwrap.dedent(f"""
         import subprocess
         from pathlib import Path
-        from tools import _common
-        _common._agda_lock_path = lambda: Path({str(lock)!r})
-        with _common.agda_tree_lock():
+        from tools import _agda_lock
+        _agda_lock._agda_lock_path = lambda: Path({str(lock)!r})
+        with _agda_lock.agda_tree_lock():
             child = subprocess.Popen(["sleep", "60"], close_fds=False)
             Path({str(child_pid)!r}).write_text(str(child.pid))
             child.wait()

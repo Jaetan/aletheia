@@ -30,8 +30,9 @@ import pytest
 from _processes import pid_no_process_holds
 from _stand_in import ScriptSource, driving_a_held_build, stopped
 
-from tools import _common
+from tools import _agda_lock
 from tools import check_build_incremental as gate
+from tools._agda_lock import ProcessId
 from tools.check_build_incremental import (
     MARKER_PREFIX,
     Probe,
@@ -55,7 +56,7 @@ class TestMarkers:
     def test_a_named_marker_carries_its_run(self) -> None:
         """Tag, pid and start time come out of the token as written."""
         assert markers_in(f'x = "little_endian_{NAMED}"') == [
-            RunMarker(text=NAMED, tag="RF", pid=4242, started="20260924T101500Z")
+            RunMarker(text=NAMED, tag="RF", pid=ProcessId(4242), started="20260924T101500Z")
         ]
 
     def test_an_unnamed_marker_is_read_as_such(self) -> None:
@@ -74,9 +75,8 @@ class TestMarkers:
 
     def test_a_gone_run_is_described_as_gone(self) -> None:
         """A pid nothing runs under reads as gone; the running process reads as alive."""
-        gone = RunMarker(
-            text=NAMED, tag="RF", pid=pid_no_process_holds(), started="20260924T101500Z"
-        )
+        never = ProcessId(pid_no_process_holds())
+        gone = RunMarker(text=NAMED, tag="RF", pid=never, started="20260924T101500Z")
         assert describe_run(gone).endswith(", gone")
         alive = gone._replace(pid=os.getpid())
         assert describe_run(alive) == f"pid {os.getpid()}, started 20260924T101500Z, still alive"
@@ -158,7 +158,7 @@ def _gate_on_scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[P
     monkeypatch.setattr(gate, "_PROBES", probes)
     monkeypatch.setattr(gate, "_SHAKE_LOCK", tmp_path / ".shake.lock")
     monkeypatch.setattr(gate, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(_common, "_agda_lock_path", lambda: tmp_path / ".agda-tree.lock")
+    monkeypatch.setattr(_agda_lock, "_agda_lock_path", lambda: tmp_path / ".agda-tree.lock")
     monkeypatch.setattr(gate, "_build", lambda: pytest.fail("the gate built during a refusal"))
     monkeypatch.setattr("sys.argv", ["check_build_incremental"])
     return a, b

@@ -22,15 +22,13 @@ from tools.mutation_go_report import (
     GoMutant,
     GoMutants,
     GremlinsStatus,
-    LineNumber,
-    MutatorName,
     PackageFile,
-    SourceLine,
     no_verdict,
     read_gremlins_report,
     spell_gremlins_report,
     survivor_rows,
 )
+from tools.mutation_report import LineNumber, MutatorName, SourceLine
 
 if TYPE_CHECKING:
     from pathlib import Path

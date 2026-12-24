@@ -31,7 +31,8 @@ bindings:
     hot_path:
       # The cat 14(g) Python list: the client with its binary, streaming and
       # reply-reading parts, the FFI backend, the DBC converter, the YAML
-      # loader, the issue codes and the domain types.  These are the files
+      # loader, the issue codes, the domain types, the CAN log reader and the
+      # runner of `aletheia check`.  These are the files
       # python/pyproject.toml's [tool.mutmut] source_paths names, which
       # tools/check_mutation_setup.py holds to this list both ways.
       - python/aletheia/client/_client.py
@@ -46,6 +47,8 @@ bindings:
       - python/aletheia/yaml_loader.py
       - python/aletheia/codes/_issue.py
       - python/aletheia/types.py
+      - python/aletheia/can_log.py
+      - python/aletheia/checks_runner.py
     config:
       # mutmut reads `[tool.mutmut]` from the pyproject.toml of the directory
       # it runs in, so the settings are in python/pyproject.toml: `source_paths`,
@@ -78,7 +81,7 @@ bindings:
       # reads the wire kills, or a message meant for a person, which only a
       # test pinning its wording kills.
       survivors: 0
-      total_mutants: 3723
+      total_mutants: 4355
       score_pct: 100
       run_at: "2026-12-23"
       # A mutant mutmut ended at its timeout is neither killed nor survived,
@@ -94,6 +97,12 @@ bindings:
       # steps that refuse None, and the kernel and its stand-ins answer every
       # null the header names, so a mutant reads an answer instead.
       crash_ceiling: 0
+      # mutmut runs a mutant against the tests its stats run saw reach the
+      # mutant's function, and lists a mutant of a function none reached as
+      # having no tests. A test reaches a function for mutmut only in its own
+      # process, never in a process it starts. The count is held both ways,
+      # as the Go lane's is, and the lane's log names each such mutant.
+      not_covered: 0
 
   go:
     # AGENTS.md cat 14(g) names gomut, go-mutesting and mutate. This lane uses

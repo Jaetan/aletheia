@@ -9,9 +9,9 @@ this module deliberately contains no ``print`` / ``sys.exit`` calls so
 it can be reused by ``aletheia.testing`` and external harnesses without
 the CLI's exit-code coupling.
 
-Failures (DBC parse, add-checks, start-stream, end-stream, missing
-logfile) raise :class:`AletheiaError`; the CLI catches and routes those
-to its ``_die`` exit-code path.
+A refusal of the kernel (DBC parse, add-checks, start-stream, end-stream)
+raises :class:`AletheiaError`, a missing log ``FileNotFoundError``, and a log
+the reader cannot read ``ValueError``.  The CLI ends each with exit code 2.
 """
 
 from __future__ import annotations
@@ -19,21 +19,15 @@ from __future__ import annotations
 import importlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict
 
+import aletheia
 from aletheia.client._client import AletheiaClient
-from aletheia.client._helpers.reply_shape import (
-    NUMBER,
-    REPLY_ROOT,
-    at,
-    came,
-    reply_refusal,
-)
-from aletheia.client._response_parsers import entry_reason
+from aletheia.client._response_parsers import entry_reason, entry_timestamp
 from aletheia.client._types import AletheiaError, raise_on_error_response
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Iterator
     from fractions import Fraction
 
     from aletheia.checks import CheckResult
@@ -42,7 +36,6 @@ if TYPE_CHECKING:
         CompleteResponse,
         DBCDefinition,
         ErrorResponse,
-        PropertyBatchResponse,
         PropertyResultEntry,
     )
 
@@ -81,9 +74,14 @@ class CheckRunResult:
     total_frames: int
 
 
-def _lazy_iter_can_log() -> Callable[[str | Path], Iterator[CANFrameTuple]]:
-    mod = importlib.import_module(".can_log", __package__)
-    return cast("Callable[[str | Path], Iterator[CANFrameTuple]]", mod.iter_can_log)
+def _frames(log: Path) -> Iterator[CANFrameTuple]:
+    """Read *log* strictly.
+
+    python-can is an optional extra, and the package names the reader only where
+    it is installed.  Where it is not, the import raises the error that says so.
+    """
+    _ = importlib.import_module("aletheia.can_log")
+    return aletheia.iter_can_log(log, on_error="raise")
 
 
 def _check_meta(
@@ -119,29 +117,20 @@ def _build_violation(
     prop_index = response["property_index"]
     check_name, severity = _check_meta(prop_index, checks)
 
+    signal_name = ""
+    actual_value: Fraction | None = None
     enrichment = response.get("enrichment")
     if enrichment is not None:
         reason = enrichment["enriched_reason"]
-        signals = enrichment["signals"]
         condition = enrichment["formula_desc"]
+        if signals := enrichment["signals"]:
+            signal_name = next(iter(signals))
+            actual_value = signals[signal_name]
     else:
         reason = entry_reason(response)
-        signals = {}
         condition = ""
-    signal_name = ""
-    actual_value: Fraction | None = None
-    if signals:
-        sig = next(iter(signals))
-        signal_name = sig
-        actual_value = signals[sig]
 
-    # PropertyResultEntry.timestamp is NotRequired (Holds entries omit it),
-    # but the kernel writes one on every fails entry.
-    if "timestamp" not in response:
-        raise reply_refusal(
-            at(at(REPLY_ROOT, "results"), "timestamp"), NUMBER, came(response, "timestamp")
-        )
-    timestamp_us = response["timestamp"]
+    timestamp_us = entry_timestamp(response)
     return {
         "check_index": prop_index,
         "check_name": check_name,
@@ -170,7 +159,7 @@ def _build_eos_violation(
 
     enrichment = result.get("enrichment")
     if enrichment is not None:
-        reason = enrichment["enriched_reason"] or "end-of-stream violation"
+        reason = enrichment["enriched_reason"]
         condition = enrichment["formula_desc"]
     else:
         reason = entry_reason(result)
@@ -198,10 +187,15 @@ def _process_frames(
     Streaming responses are uniformly ``PropertyBatchResponse`` for any
     property events; this iterates each fails entry.  Mid-stream
     satisfactions (status="holds") are not recorded as violations.
+
+    The log is read strictly (``on_error="raise"``): a line the log library
+    cannot read raises ``ValueError`` where it stands, and so does a text log
+    whose last line has no line end.  A frame left out could turn a failing
+    check into a pass.
     """
     violations: list[Violation] = []
     total_frames = 0
-    for frame_index, can_frame in enumerate(_lazy_iter_can_log()(logfile)):
+    for frame_index, can_frame in enumerate(_frames(Path(logfile))):
         total_frames += 1
         response = client.send_frame(
             can_frame.timestamp,
@@ -218,12 +212,11 @@ def _process_frames(
         # unsound — a false PASS from a verified safety tool. raise_on_error_response
         # raises BatchError (an AletheiaError → the CLI renders it and exits 2),
         # the same fail-fast contract send_frames already enforces.
-        checked = raise_on_error_response(response, [], frame_index=frame_index)
-        if checked.get("type") == "property_batch":
-            batch = cast("PropertyBatchResponse", checked)
+        reply = raise_on_error_response(response, [], frame_index=frame_index)
+        if "results" in reply:
             violations.extend(
                 _build_violation(entry, all_checks)
-                for entry in batch["results"]
+                for entry in reply["results"]
                 if entry.get("status") == "fails"
             )
     return violations, total_frames
@@ -267,6 +260,11 @@ def _run_check_pipeline(
         raise AletheiaError(resp["message"], code=resp["code"])
 
     violations, total_frames = _process_frames(client, logfile, all_checks)
+    # A stream of no frame decides nothing about the vehicle: no verdict is given,
+    # and the stream is not ended, since its end gives one.
+    if total_frames == 0:
+        msg = f"the log {logfile} gives no frame to check"
+        raise ValueError(msg)
     end_violations, unresolved = _process_end_stream(
         client.end_stream(),
         all_checks,
@@ -297,6 +295,9 @@ def run_checks(
     None path. The CLI passes its already-loaded client so a `.dbc` file
     is parsed once, not twice.
 
+    The log is read strictly (:func:`aletheia.can_log.iter_can_log`'s raise
+    mode), and a log that gives no frame gives no verdict.
+
     Raises:
         FileNotFoundError: ``logfile`` does not exist.
         AletheiaError:     the kernel refused the DBC parse, the checks,
@@ -304,6 +305,8 @@ def run_checks(
             message and its ``code`` the kernel's.
         ProtocolError:     a fails or unresolved result lacks a field the
             kernel writes on it.
+        ValueError:        the reader refused the log, or the log gave no
+            frame.
 
     """
     all_checks = (default_checks or []) + checks

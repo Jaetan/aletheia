@@ -6,9 +6,12 @@
 for what the Python lane's witness and its checks read.  These tests stand in
 for the facts: every refusal is named and fails the gate, a venv without
 mutmut is no answer, an import failing for another package is raised, the
-facts are asked from a scratch project that names one source and turns the
-log on, and out of scope the gate asks nothing.  What the pinned mutmut itself
-answers is the gate's own run in the mutation lane.
+facts are asked from a scratch project that names one source, turns the log
+on and names its pytest words, and out of scope the gate asks nothing.  The
+stand-ins' stats run asks the test runner's ``run_stats``, stops on a runner
+answering 1 and hands pytest the preflight's words and ``-x``, or moves one of
+those facts.  What the pinned mutmut itself answers is the gate's own run in
+the mutation lane.
 """
 
 from __future__ import annotations
@@ -18,16 +21,19 @@ import functools
 import importlib
 import json
 import logging
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Literal, NewType, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, Protocol, Self, cast
 
 import pytest
 
 from tools import check_mutmut_witness
+from tools._common import CommandWord, emit
 from tools.check_mutmut_operators import INSTALL_HINT
 from tools.check_mutmut_witness import STATUSES, check
+from tools.mutation_witness import lane_selection
 
 from aletheia.common_types import ExitStatus, Prose
 
@@ -35,7 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from types import ModuleType
 
-    from tools.mutation_witness import MutantName
+    from tools.mutation_witness import MutantName, TestId
     from tools.pin_scope import PinGate
 
 # A dotted module name, as import_module takes it.
@@ -92,11 +98,7 @@ def test_the_facts_are_asked_from_a_scratch_project(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(check_mutmut_witness, "facts_refused", looking)
     assert check() == ExitStatus(0)
-    assert seen == [
-        "True",
-        '[tool.mutmut]\nsource_paths = ["m.py"]\nlog_to_file = true\n',
-        "",
-    ]
+    assert seen == ["True", _SCRATCH_PROJECT, ""]
     assert Path.cwd() == before
 
 
@@ -212,6 +214,104 @@ type _ByPath = dict[Prose, _SourceData]
 # How the stand-in run and listing behave: as pinned, or with one fact of the deal moved.
 type _ListingMove = Literal["as pinned", "called otherwise", "names", "checked only", "absent"]
 
+# The scratch project the gate asks its facts from.
+_SCRATCH_PROJECT = Prose(
+    '[tool.mutmut]\nsource_paths = ["m.py"]\nlog_to_file = true\n'
+    + 'pytest_add_cli_args = ["--no-header"]\n'
+    + 'pytest_add_cli_args_test_selection = ["tests/"]\n'
+)
+
+
+class _Child(Protocol):
+    """The test runner as the fork server's child holds it."""
+
+    def run_stats(self, *, tests: list[TestId]) -> ExitStatus:
+        """Run ``tests`` as mutmut's stats run does."""
+        ...
+
+    def run_tests(self, *, mutant_name: MutantName | None, tests: list[TestId]) -> ExitStatus:
+        """Run ``tests`` against a mutant, or against none."""
+        ...
+
+
+class _ForkServer(Protocol):
+    """mutmut's fork server: what its stats run asks of itself, and what asks it for one."""
+
+    def run_in_child(self, run: Callable[[_Child], ExitStatus]) -> ExitStatus:
+        """Give what ``run`` answers in a child."""
+        ...
+
+    def collect_stats(self, tests: list[TestId]) -> ExitStatus:
+        """Give what the stats run of ``tests`` answers."""
+        ...
+
+
+def _asks_run_stats(runner: _ForkServer, tests: list[TestId]) -> ExitStatus:
+    """Stand in for the fork server's ``collect_stats``, asking ``run_stats`` in a child."""
+
+    def run_stats(child: _Child) -> ExitStatus:
+        return child.run_stats(tests=tests)
+
+    return runner.run_in_child(run_stats)
+
+
+def _asks_run_tests(runner: _ForkServer, tests: list[TestId]) -> ExitStatus:
+    """Ask the child's ``run_tests`` for the stats run instead, as a later release might."""
+
+    def run_stats(child: _Child) -> ExitStatus:
+        return child.run_tests(mutant_name=None, tests=tests)
+
+    return runner.run_in_child(run_stats)
+
+
+# The stats run's ask of the test runner, as pinned or as a later release might make it.
+_CHILD_RUNS = {"run_stats": _asks_run_stats, "run_tests": _asks_run_tests}
+
+# The exit mutmut's stats run stops with where its runner answers other than 0.
+_STATS_STOP = ExitStatus(1)
+
+# The word stopping pytest at its first failure.
+_STOP_WORD = CommandWord("-x")
+
+
+class _Stats(NamedTuple):
+    """mutmut's stats run as the stand-ins behave: as pinned, or with one fact moved.
+
+    ``added`` is what the release's words hold beyond the tree run's.  What
+    the pinned release adds is read off the release itself by the gate's own
+    run.  ``runs_pytest`` is false for a stats run that runs its tests by
+    another route than pytest's ``main``.
+    """
+
+    asks: Literal["run_stats", "run_tests"] = "run_stats"
+    stop: ExitStatus | None = _STATS_STOP
+    added: tuple[CommandWord, ...] = (_STOP_WORD,)
+    runs_pytest: bool = True
+
+
+_PINNED_STATS = _Stats()
+
+
+@dataclass(frozen=True)
+class _Runner:
+    """``PytestRunner`` stood in: its ``run_tests``, and a stats run handing pytest words."""
+
+    run_tests: Callable[..., ExitStatus]
+    stats: _Stats
+
+    def __call__(self) -> Self:
+        """Stand for ``PytestRunner()``: the runner mutmut's stats run builds."""
+        return self
+
+    def run_stats(self, *, tests: list[TestId]) -> ExitStatus:
+        """Hand pytest what the release adds, the preflight's words from here, and ``tests``."""
+        if not self.stats.runs_pytest:
+            return ExitStatus(0)
+        # pytest takes plain text, so each word is handed as one.
+        words = [str(word) for word in (*self.stats.added, *lane_selection(Path.cwd()), *tests)]
+        return ExitStatus(int(pytest.main(words, plugins=[])))
+
+
 # Where and how the pinned release keeps its exits and its log.
 _META_KEY = Prose("exit_code_by_key")
 _META_SUFFIX = Prose(".meta")
@@ -254,7 +354,7 @@ def _unprinted(line: Prose, *, force_output: bool = False) -> None:
 
 
 @dataclass
-class _Stats:
+class _StatsModule:
     """mutmut's ``stats`` module: its table of exits, and the printer its summary is given to."""
 
     status_by_exit_code: dict[ExitStatus | None, Prose]
@@ -262,11 +362,49 @@ class _Stats:
     print_stats: Callable[..., None] = _unprinted
 
 
+def _stats_collection(stats: _Stats) -> Callable[[_ForkServer], None]:
+    """Stand in for mutmut's ``run_stats_collection``, stopping as ``stats`` does."""
+
+    def run_stats_collection(runner: _ForkServer) -> None:
+        answer = runner.collect_stats([])
+        if answer != 0 and stats.stop is not None:
+            # As mutmut's output catcher does: stdout handed back, the failure printed there.
+            restored = sys.__stdout__
+            assert restored is not None
+            sys.stdout = restored
+            emit(f"failed to collect stats. runner returned {answer}")
+            raise SystemExit(stats.stop)
+
+    return run_stats_collection
+
+
+# The line mutmut's results command prints per mutant, and the line a release reshaping it would.
+_RESULTS_LINE = Prose("    {name}: {status}")
+_RESHAPED_LINE = Prose("{name} -> {status}")
+
+
+def _results_command(
+    release: _Release, saved: list[_SourceData], line: Prose
+) -> Callable[..., None]:
+    """Stand in for mutmut's command group, run on ``results`` over the last saved ``.meta``."""
+
+    def results(args: list[Prose], *, prog_name: Prose, standalone_mode: bool) -> None:
+        assert (args, prog_name, standalone_mode) == (["results"], "mutmut", False)
+        for name, code in saved[-1].exit_code_by_key.items():
+            if release.table[code] != "killed":
+                emit(line.format(name=name, status=release.table[code]))
+
+    return results
+
+
 def _stand_ins(
-    release: _Release, listing_move: _ListingMove = "as pinned"
-) -> dict[Prose, SimpleNamespace | _Stats]:
-    """Return mutmut's six modules as ``release`` and ``listing_move`` behave, by their names."""
-    stats = _Stats(release.table)
+    release: _Release,
+    listing_move: _ListingMove = "as pinned",
+    stats_run: _Stats = _PINNED_STATS,
+    results_line: Prose = _RESULTS_LINE,
+) -> dict[Prose, SimpleNamespace | _StatsModule]:
+    """Return mutmut's modules as the release and each of its moves behave."""
+    stats = _StatsModule(release.table)
     saved: list[_SourceData] = []
 
     def print_stats(by_path: _ByPath, *, force_output: bool = False) -> None:
@@ -303,14 +441,21 @@ def _stand_ins(
 
     stats.print_stats = print_stats
     names = () if listing_move == "called otherwise" else (_LISTING,)
-    main = SimpleNamespace(_run=SimpleNamespace(__code__=SimpleNamespace(co_names=names)))
+    main = SimpleNamespace(
+        _run=SimpleNamespace(__code__=SimpleNamespace(co_names=names)),
+        run_stats_collection=_stats_collection(stats_run),
+        cli=SimpleNamespace(main=_results_command(release, saved, results_line)),
+    )
     if listing_move != "absent":
         main.collect_source_file_mutation_data = listing
     config = SimpleNamespace(log_to_file=release.log_to_file)
     run_tests = _named if release.parameter == "mutant_name" else _renamed
     return {
         Prose("mutmut.runners.harness"): SimpleNamespace(
-            PytestRunner=SimpleNamespace(run_tests=run_tests)
+            PytestRunner=_Runner(run_tests, stats_run)
+        ),
+        Prose("mutmut.workers.isolation"): SimpleNamespace(
+            ForkServerRunner=SimpleNamespace(collect_stats=_CHILD_RUNS[stats_run.asks])
         ),
         Prose("mutmut.stats"): stats,
         Prose("mutmut.mutation.data"): SimpleNamespace(
@@ -333,6 +478,29 @@ def _mutmut_logger() -> Iterator[logging.Logger]:
         handler.close()
 
 
+# The statuses the results command lists for the gate's mutants, all but the
+# killed, and those of a release that files the exit of no tests as skipped.
+_LISTED = (
+    Prose("survived"),
+    Prose("timeout"),
+    Prose("no tests"),
+    Prose("skipped"),
+    Prose("caught by type check"),
+    Prose("not checked"),
+)
+_RELABELLED = (*_LISTED[:2], Prose("skipped"), *_LISTED[3:])
+
+
+def _listed(line: Prose, statuses: tuple[Prose, ...] = _LISTED) -> Prose:
+    """Return what a results command printing ``line`` per mutant prints for the gate's mutants."""
+    return Prose(
+        "".join(
+            line.format(name=f"m.x_f__mutmut_{n}", status=status) + "\n"
+            for n, status in enumerate(statuses, start=2)
+        )
+    )
+
+
 # How the gate ends a refusal of the counts it read off mutmut's line.
 _NOT_THE_COUNTS = "not MutmutCounts(killed=1, survived=1, timeouts=1, skipped=1)"
 
@@ -352,6 +520,8 @@ _NOT_THE_COUNTS = "not MutmutCounts(killed=1, survived=1, timeouts=1, skipped=1)
             _Release(table={**_TABLE, ExitStatus(33): Prose("skipped")}),
             [
                 "mutmut files exit 33 as 'skipped', not 'no tests'",
+                f"mutmut's results command prints {_listed(_RESULTS_LINE, _RELABELLED)!r}, "
+                + f"not {_listed(_RESULTS_LINE)!r}",
                 "the lane reads MutmutCounts(killed=1, survived=1, timeouts=1, skipped=0) off"
                 + " mutmut's line '6/7  🎉 1 🫥 0  ⏰ 1  🤔 0  🙁 1  🔇 2  🧙 1', "
                 + _NOT_THE_COUNTS,
@@ -421,8 +591,24 @@ def test_each_fact_a_release_could_move_is_refused_by_name(
     _ = mutmut_logger
     monkeypatch.setattr(check_mutmut_witness, "import_module", _stand_ins(release).__getitem__)
     monkeypatch.chdir(tmp_path)
+    _ = (tmp_path / "pyproject.toml").write_text(_SCRATCH_PROJECT, encoding="utf-8")
     found = check_mutmut_witness.facts_refused(tmp_path)
     assert [line.replace(str(tmp_path), "<scratch>") for line in found] == refusals
+
+
+def test_a_results_command_printing_other_lines_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mutmut_logger: logging.Logger
+) -> None:
+    """The gate holds the line the results command prints for each mutant not killed."""
+    _ = mutmut_logger
+    stand_ins = _stand_ins(_Release(), results_line=_RESHAPED_LINE)
+    monkeypatch.setattr(check_mutmut_witness, "import_module", stand_ins.__getitem__)
+    monkeypatch.chdir(tmp_path)
+    _ = (tmp_path / "pyproject.toml").write_text(_SCRATCH_PROJECT, encoding="utf-8")
+    assert check_mutmut_witness.facts_refused(tmp_path) == [
+        f"mutmut's results command prints {_listed(_RESHAPED_LINE)!r}, "
+        + f"not {_listed(_RESULTS_LINE)!r}"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -459,7 +645,85 @@ def test_each_fact_the_deal_rests_on_is_refused_by_name(
     stand_ins = _stand_ins(_Release(), listing_move)
     monkeypatch.setattr(check_mutmut_witness, "import_module", stand_ins.__getitem__)
     monkeypatch.chdir(tmp_path)
+    _ = (tmp_path / "pyproject.toml").write_text(_SCRATCH_PROJECT, encoding="utf-8")
     assert check_mutmut_witness.facts_refused(tmp_path) == [refusal]
+
+
+# The preflight's words for the scratch project: mutmut's own, its selection and its words.
+_PREFLIGHT = [
+    *("--rootdir=.", "--tb=native", "-q", "-p", "no:randomly", "-p", "no:random-order"),
+    *("tests/", "--no-header"),
+]
+
+
+@pytest.mark.parametrize(
+    ("stats", "refusal"),
+    [
+        (
+            _Stats(asks="run_tests"),
+            "mutmut's stats run no longer asks the test runner's run_stats: no preflight runs",
+        ),
+        (_Stats(stop=None), "mutmut's stats run answered 1 ends with no exit, not exit 1"),
+        (_Stats(stop=ExitStatus(2)), "mutmut's stats run answered 1 ends with exit 2, not exit 1"),
+        (
+            _Stats(added=(_STOP_WORD, CommandWord("--strict-markers"))),
+            f"mutmut's stats run gives pytest {['--strict-markers', *_PREFLIGHT]} less -x,"
+            + f" not the preflight's {_PREFLIGHT}",
+        ),
+        (
+            _Stats(runs_pytest=False),
+            f"mutmut's stats run gives pytest [] less -x, not the preflight's {_PREFLIGHT}",
+        ),
+    ],
+    ids=["asked otherwise", "not stopped", "stopped otherwise", "a word added", "pytest not run"],
+)
+def test_each_fact_the_preflight_rests_on_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    mutmut_logger: logging.Logger,
+    stats: _Stats,
+    refusal: Prose,
+) -> None:
+    """A stats run asking otherwise, not stopping at 1, or wording pytest otherwise is refused."""
+    _ = mutmut_logger
+    stand_ins = _stand_ins(_Release(), stats_run=stats)
+    monkeypatch.setattr(check_mutmut_witness, "import_module", stand_ins.__getitem__)
+    monkeypatch.chdir(tmp_path)
+    _ = (tmp_path / "pyproject.toml").write_text(_SCRATCH_PROJECT, encoding="utf-8")
+    assert check_mutmut_witness.facts_refused(tmp_path) == [refusal]
+
+
+def test_a_stats_run_without_a_stop_word_holds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mutmut_logger: logging.Logger
+) -> None:
+    """A release whose stats run already lacks ``-x`` gives the preflight's words: no refusal."""
+    _ = mutmut_logger
+    stand_ins = _stand_ins(_Release(), stats_run=_Stats(added=()))
+    monkeypatch.setattr(check_mutmut_witness, "import_module", stand_ins.__getitem__)
+    monkeypatch.chdir(tmp_path)
+    _ = (tmp_path / "pyproject.toml").write_text(_SCRATCH_PROJECT, encoding="utf-8")
+    assert check_mutmut_witness.facts_refused(tmp_path) == []
+
+
+def test_the_gate_prints_its_refusal_alone_after_mutmuts_stats_run(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[Prose],
+    mutmut_logger: logging.Logger,
+) -> None:
+    """Mutmut's stats run prints and hands stdout back, but the gate prints its refusal alone."""
+    _ = mutmut_logger
+    added = CommandWord("--strict-markers")
+    stand_ins = _stand_ins(_Release(), stats_run=_Stats(added=(_STOP_WORD, added)))
+    monkeypatch.setattr(check_mutmut_witness, "import_module", stand_ins.__getitem__)
+    _ = (tmp_path / "pyproject.toml").write_text(_SCRATCH_PROJECT, encoding="utf-8")
+    preflight = lane_selection(tmp_path)
+    assert check() == ExitStatus(1)
+    assert capfd.readouterr() == (
+        f"check-mutmut-witness: mutmut's stats run gives pytest {[added, *preflight]} less -x,"
+        + f" not the preflight's {preflight}\n",
+        "",
+    )
 
 
 def test_a_lane_check_passing_a_short_tally_is_refused(
@@ -474,6 +738,7 @@ def test_a_lane_check_passing_a_short_tally_is_refused(
     monkeypatch.setattr(check_mutmut_witness, "import_module", _stand_ins(_Release()).__getitem__)
     monkeypatch.setattr(check_mutmut_witness, "python_witness_refusal", passing)
     monkeypatch.chdir(tmp_path)
+    _ = (tmp_path / "pyproject.toml").write_text(_SCRATCH_PROJECT, encoding="utf-8")
     assert check_mutmut_witness.facts_refused(tmp_path) == [
         "the lane passes mutmut's own .meta with a run missing from the tally"
     ]

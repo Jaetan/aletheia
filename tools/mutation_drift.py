@@ -26,6 +26,7 @@ from tools.mutation_report import (
     RouteCensus,
     SurvivorKey,
     UnobservedKey,
+    mutant_counts,
     unobserved_ledger_to_rows,
     unobserved_rows_to_ledger,
 )
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
     from tools._common import RelPath
 
 
-def rows_to_ledger(rows: dict[SurvivorKey, int]) -> list[LedgerRow]:
+def rows_to_ledger(rows: dict[SurvivorKey, MutantCount]) -> list[LedgerRow]:
     """Render survivor rows in the ledger's row shape, sorted by identity."""
     return [
         {"mutator": mutator, "file": file, "text": text, "count": count}
@@ -43,12 +44,12 @@ def rows_to_ledger(rows: dict[SurvivorKey, int]) -> list[LedgerRow]:
     ]
 
 
-def ledger_to_rows(ledger: list[LedgerRow]) -> dict[SurvivorKey, int]:
+def ledger_to_rows(ledger: list[LedgerRow]) -> dict[SurvivorKey, MutantCount]:
     """Read a ledger back into survivor rows keyed by identity."""
-    rows: dict[SurvivorKey, int] = collections.Counter()
+    rows: collections.Counter[SurvivorKey] = collections.Counter()
     for row in ledger:
-        rows[(row["mutator"], row["file"], row["text"])] += row["count"]
-    return rows
+        rows[SurvivorKey(row["mutator"], row["file"], row["text"])] += row["count"]
+    return mutant_counts(rows)
 
 
 def _ungated(rep: MutationReport) -> DriftEntry | None:
@@ -81,8 +82,8 @@ def _fail(entry: DriftEntry, status: Literal["regression", "stale"]) -> None:
 def drift_for(
     rep: MutationReport,
     bindings: dict[str, BindingSpec],
-    survivor_rows: dict[SurvivorKey, int] | None = None,
-    unobserved_rows: dict[UnobservedKey, int] | None = None,
+    survivor_rows: dict[SurvivorKey, MutantCount] | None = None,
+    unobserved_rows: dict[UnobservedKey, MutantCount] | None = None,
 ) -> DriftEntry:
     """Compute one binding's drift verdict against its YAML baseline.
 
@@ -132,8 +133,8 @@ def drift_for(
         return entry
     recorded = collections.Counter(ledger_to_rows(ledger))
     observed = collections.Counter(survivor_rows)
-    unrecorded = rows_to_ledger(dict(observed - recorded))
-    stale = rows_to_ledger(dict(recorded - observed))
+    unrecorded = rows_to_ledger(mutant_counts(observed - recorded))
+    stale = rows_to_ledger(mutant_counts(recorded - observed))
     if stale:
         entry["stale_ledger"] = stale
         _fail(entry, "stale")
@@ -234,8 +235,9 @@ def _judge_not_covered(
 ) -> None:
     """Hold the count of the run's not-covered mutants to the record.
 
-    More of them than recorded is a line that lost its test, and fewer is one
-    that gained a test, which lowers the record in the change that wrote it.
+    More of them than recorded is a line or a function that lost its test, and
+    fewer is one that gained a test, which lowers the record in the change that
+    wrote it.
     A run that reports no such count where the record holds one is off the
     record too.
     """
@@ -251,7 +253,7 @@ def _judge_not_covered(
 def _judge_unobserved(
     entry: DriftEntry,
     spec_baseline: Baseline,
-    unobserved_rows: dict[UnobservedKey, int] | None,
+    unobserved_rows: dict[UnobservedKey, MutantCount] | None,
 ) -> None:
     """Hold the run's unobserved kills to the recorded ledger, both ways.
 
@@ -265,8 +267,8 @@ def _judge_unobserved(
         return
     recorded = collections.Counter(unobserved_ledger_to_rows(ledger))
     observed = collections.Counter(unobserved_rows)
-    stale = unobserved_rows_to_ledger(dict(recorded - observed))
-    unrecorded = unobserved_rows_to_ledger(dict(observed - recorded))
+    stale = unobserved_rows_to_ledger(mutant_counts(recorded - observed))
+    unrecorded = unobserved_rows_to_ledger(mutant_counts(observed - recorded))
     if stale:
         entry["stale_unobserved_ledger"] = stale
         _fail(entry, "stale")

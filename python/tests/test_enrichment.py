@@ -4,11 +4,11 @@
 
 import json
 from fractions import Fraction
-from pathlib import Path
 from typing import TYPE_CHECKING, Final, NewType, TypedDict, cast
 
 import pytest
 import yaml
+from _repo_root import REPO_ROOT
 
 from aletheia import AletheiaError, FFIError, PropertyDiagnostic
 from aletheia.client._enrichment import (
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from aletheia.types import LTLFormula
 
 # One formula as the wire carries it and the text every binding's printer gives it.
-_RENDERING_CONTRACT: Final = Path(__file__).resolve().parents[2] / "docs" / "FORMULA_RENDERING.yaml"
+_RENDERING_CONTRACT: Final = REPO_ROOT / "docs" / "FORMULA_RENDERING.yaml"
 
 # The key of a field of a decoded wire object.
 WireField = NewType("WireField", str)
@@ -226,7 +226,8 @@ class TestFormatPredicate:
 
     @pytest.mark.skipif(
         not _RENDERING_CONTRACT.is_file(),
-        reason="a tree of python/ alone, as mutmut copies, has no docs/",
+        reason="the rendering contract is in the repository's docs/, which an installed-wheel"
+        + " test run lacks",
     )
     def test_the_shared_wire_renders_the_shared_text(self) -> None:
         """docs/FORMULA_RENDERING.yaml: a Python formula is the wire's object, rendered as read."""

@@ -24,11 +24,11 @@ from typing import NamedTuple, NewType
 
 import pytest
 from _processes import CommandWord
+from _repo_root import REPO_ROOT
 
 from aletheia import cli
 from aletheia.common_types import ExitStatus, Prose
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 FFI_LIB = REPO_ROOT / "build" / "libaletheia-ffi.so"
 _SUBPROCESS_CWD = REPO_ROOT / "python"
 

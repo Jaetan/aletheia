@@ -4,15 +4,15 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Final, NewType, TypedDict, cast
 
 import yaml
+from _repo_root import REPO_ROOT
 
 if TYPE_CHECKING:
     from aletheia.common_types import Prose
 
-SCHEMA: Final = Path(__file__).resolve().parents[2] / "benchmarks" / "SCHEMA.yaml"
+SCHEMA: Final = REPO_ROOT / "benchmarks" / "SCHEMA.yaml"
 
 # A binding as result files name it (``cpp``), a benchmark mode (``throughput``),
 # a lane of the throughput mode, a sweep of the scaling mode (``dbc_size``), a

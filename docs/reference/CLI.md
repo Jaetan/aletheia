@@ -38,7 +38,7 @@ aletheia check [--dbc FILE] [--checks FILE] [--excel FILE] [--defaults FILE] [--
 
 | Argument | Required | Description |
 |----------|----------|-------------|
-| `LOGFILE` | yes | CAN log file (.asc, .blf, .csv, .db, .log, .mf4, .trc; .gz compressed supported) |
+| `LOGFILE` | yes | CAN log file (.asc, .blf, .csv, .db, .log, .mf4, .trc, in any case; .gz compressed supported) |
 | `--dbc FILE` | \* | .dbc file (or .xlsx with DBC sheet) for signal definitions |
 | `--checks FILE` | \* | .yaml or .xlsx file with check definitions |
 | `--excel FILE` | \* | .xlsx workbook containing both DBC and Checks sheets |
@@ -477,6 +477,10 @@ Template written to checks.xlsx
 ## Common Options
 
 Error frames and remote frames are skipped by default. Frame data is normalized to match the DLC byte count (padded or truncated as needed).
+
+`aletheia check` reads the log strictly. A line the log library cannot read ends the run with `Error: a frame the log library cannot read: <the library's words>` and exit code 2, since a frame left out could hide a failed check. A log cut short ends the run the same way, before any frame is checked, where its format shows the cut, compressed or not: a text log (`.asc`, `.csv`, `.log`, `.trc`) whose last line has no line end, or a `.blf` log whose size is not the size its header records. A whole text log that lacks its last line end is refused too, since nothing tells it from a cut one: end its last line to read it. A compressed log whose compressed bytes are cut ends the run the same way, and so does a `.blf` log the log library cannot read. A `.blf` log whose objects do not chain from its header to its end ends the run with `Error: the objects of <path> break at byte <n>: the log may be damaged`, n counted in the decompressed bytes of a compressed log. Damage that leaves the log well formed, such as a changed digit in a text log, is not seen.
+
+A log that gives no frame ends the run with `Error: the log <path> gives no frame to check` and exit code 2, since a stream of no frame decides nothing about the vehicle.
 
 ### DBC Sources
 

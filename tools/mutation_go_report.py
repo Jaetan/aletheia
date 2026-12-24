@@ -29,27 +29,27 @@ from typing import (
     get_args,
 )
 
-from tools.mutation_report import MutantCount
+from tools._common import RelPath
+from tools.mutation_report import (
+    LineNumber,
+    MutantCount,
+    MutatorName,
+    RowText,
+    SourceLine,
+    SurvivorKey,
+    mutant_counts,
+)
 
 from aletheia.common_types import Prose
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tools.mutation_report import SurvivorKey
-
 # The package gremlins sweeps, repository-relative.
 GO_PACKAGE = "go/aletheia"
 
 # A file of the package as gremlins names it, relative to the package.
 PackageFile = NewType("PackageFile", str)
-
-# A one-based line of a file, and the text of one.
-LineNumber = NewType("LineNumber", int)
-SourceLine = NewType("SourceLine", str)
-
-# A mutator as a report names it, ``CONDITIONALS_NEGATION``.
-MutatorName = NewType("MutatorName", str)
 
 # The version of a report's format.
 SchemaVersion = NewType("SchemaVersion", int)
@@ -237,10 +237,16 @@ def no_verdict(mutants: GoMutants) -> Prose | None:
     return Prose(f"gremlins gave no verdict on {'; '.join(refused)}")
 
 
-def survivor_rows(mutants: GoMutants) -> collections.Counter[SurvivorKey]:
+def survivor_rows(mutants: GoMutants) -> dict[SurvivorKey, MutantCount]:
     """Key a sweep's survivors as the ledger does: mutator, file and the text of the line."""
-    return collections.Counter(
-        (mutant.mutator, f"{GO_PACKAGE}/{mutant.file}", mutant.text.strip())
-        for mutant in mutants
-        if mutant.status == "LIVED"
+    return mutant_counts(
+        collections.Counter(
+            SurvivorKey(
+                mutant.mutator,
+                RelPath(f"{GO_PACKAGE}/{mutant.file}"),
+                RowText(mutant.text.strip()),
+            )
+            for mutant in mutants
+            if mutant.status == "LIVED"
+        )
     )

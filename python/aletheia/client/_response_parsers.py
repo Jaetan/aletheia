@@ -386,6 +386,22 @@ def entry_reason(entry: PropertyResultEntry) -> Prose:
     return Prose(reason)
 
 
+def entry_timestamp(entry: PropertyResultEntry) -> int:
+    """Return the ``timestamp`` of a ``fails`` result entry.
+
+    The kernel writes one on every fails entry, and the parsers refuse such
+    an entry without one, so only an entry built without them can lack it.
+
+    Raises:
+        ProtocolError: The entry carries no ``timestamp``.
+
+    """
+    timestamp = entry.get("timestamp")
+    if timestamp is None:
+        raise reply_refusal(at(_RESULTS, "timestamp"), NUMBER, came(entry, "timestamp"))
+    return timestamp
+
+
 def parse_event_response(
     response: ReplyFields,
     event_kind: str,

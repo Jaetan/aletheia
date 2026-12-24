@@ -11,7 +11,7 @@ log's one frame and the stream end with a plain dict, so no kernel runs.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
 from _stream_helpers import run_checks_over_one_frame
@@ -75,6 +75,25 @@ def test_a_fails_entry_without_its_timestamp_is_refused(
     with pytest.raises(ProtocolError) as excinfo:
         _ = _run(tmp_path, monkeypatch, entry, _COMPLETE)
     assert str(excinfo.value) == "reply results/timestamp: expected number, got nothing"
+
+
+def test_a_fails_entry_with_a_null_timestamp_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A frame's fails entry whose ``timestamp`` is null raises ProtocolError naming the null."""
+    entry = cast(
+        "PropertyResultEntry",
+        {
+            "type": "property",
+            "status": "fails",
+            "property_index": 0,
+            "timestamp": None,
+            "reason": "kernel reason",
+        },
+    )
+    with pytest.raises(ProtocolError) as excinfo:
+        _ = _run(tmp_path, monkeypatch, entry, _COMPLETE)
+    assert str(excinfo.value) == "reply results/timestamp: expected number, got null"
 
 
 @pytest.mark.parametrize("status", ["fails", "unresolved"])

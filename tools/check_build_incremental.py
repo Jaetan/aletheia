@@ -86,12 +86,11 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, NewType
 
+from tools._agda_lock import ProcessId, agda_tree_lock, process_alive
 from tools._common import (
-    agda_tree_lock,
     emit,
     find_executable,
     install_restore_handlers,
-    process_alive,
     run_guarded,
     shim_c_compiler,
     shim_ghc,
@@ -148,7 +147,7 @@ class RunMarker(NamedTuple):
 
     text: str  # the whole token as found
     tag: str  # which probe wrote it
-    pid: int | None  # the writing process, or None for the unnamed form
+    pid: ProcessId | None  # the writing process, or None for the unnamed form
     started: str | None  # the run's UTC start, or None for the unnamed form
 
 
@@ -163,7 +162,7 @@ def markers_in(data: str | bytes) -> list[RunMarker]:
             RunMarker(
                 text=match.group(0).decode(),
                 tag=match.group(1).decode(),
-                pid=int(pid) if pid else None,
+                pid=ProcessId(int(pid)) if pid else None,
                 started=started.decode() if started else None,
             )
         )

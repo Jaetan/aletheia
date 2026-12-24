@@ -7,15 +7,17 @@ Tests cover:
 - Data normalization: pad/truncate to DLC bytes
 - Frame filtering: error/remote frames skipped or kept
 - File validation: missing files, unsupported extensions
-- Extension detection: .asc.gz stripped to .asc
+- Extension detection: .asc.gz stripped to .asc, a suffix read without case
 - Round-trip: write ASC with python-can, read back with load_can_log
 - Lazy iteration: iter_can_log matches load_can_log
+- Frame kinds: an error frame and a remote frame in a text log and a BLF log
 """
 
 import inspect
 import re
+from enum import StrEnum
 from pathlib import Path
-from typing import TypedDict, Unpack
+from typing import Literal, TypedDict, Unpack
 
 import can
 import pytest
@@ -30,6 +32,7 @@ from aletheia.can_log import (
     timestamp_to_us,
     validate_path,
 )
+from aletheia.types import DLCCode
 
 # ============================================================================
 # Timestamp conversion
@@ -249,11 +252,14 @@ class TestFileValidation:
             load_can_log(tmp_path / "nonexistent.asc")
 
     def test_unsupported_extension(self, tmp_path: Path) -> None:
-        """Verify unsupported extension."""
+        """An extension the log library does not read is refused, naming the ones it reads."""
         bad_file = tmp_path / "data.xyz"
         bad_file.touch()
-        with pytest.raises(ValidationError, match="Unsupported"):
+        with pytest.raises(ValidationError) as refused:
             load_can_log(bad_file)
+        assert str(refused.value) == (
+            "Unsupported CAN log format '.xyz'. Supported: .asc, .blf, .csv, .db, .log, .mf4, .trc"
+        )
 
     def test_string_path_accepted(self, tmp_path: Path) -> None:
         """Verify string path accepted."""
@@ -286,6 +292,12 @@ class TestExtensionDetection:
     def test_no_extension(self) -> None:
         """Verify no extension."""
         assert effective_extension(Path("data")) == ""
+
+    def test_any_case(self) -> None:
+        """The extension is read without case, as the log library reads it."""
+        names = ("DATA.ASC", "Data.Trc", "data.ASC.GZ", "data.blf.GZ", "data.LOG.gz", "data.GZ")
+        extensions = [".asc", ".trc", ".asc", ".blf", ".log", ".gz"]
+        assert [effective_extension(Path(name)) for name in names] == extensions
 
     def test_path_validation_accepts_gz(self, tmp_path: Path) -> None:
         """Verify path validation accepts gz."""
@@ -459,6 +471,55 @@ class TestNonFiniteLogTimestamps:
 
 
 # ============================================================================
+# What a log's own lines are read as
+# ============================================================================
+
+
+class _ErrorLine(StrEnum):
+    """One candump line per class of error frame, its bytes as ``linux/can/error.h`` assigns them.
+
+    The class is in the identifier, its detail in the data.
+    """
+
+    LOST_ARBITRATION = "20000002#0500000000000000"
+    RECEIVE_BUFFER_OVERFLOW = "20000004#0001000000000000"
+    PROTOCOL_VIOLATION = "20000008#0000040000000000"
+    NO_ACKNOWLEDGEMENT = "20000020#0000000000000000"
+    BUS_OFF = "20000040#0000000000000000"
+    BUS_ERROR = "20000088#0000040000000000"
+    CONTROLLER_RESTARTED = "20000100#0000000000000000"
+    ERROR_PASSIVE_WITH_COUNTERS = "20000204#0030000000000088"
+
+
+class TestRecordedLines:
+    """A log's error frames carry no data, and its first frame is read."""
+
+    @pytest.mark.parametrize("line", _ErrorLine)
+    def test_candump_error_frame_is_no_data_frame(self, tmp_path: Path, line: _ErrorLine) -> None:
+        """An error frame of any class is left out, and the frames around it stay."""
+        log = tmp_path / "drive.log"
+        log.write_text(f"(1.0) can0 100#01\n(1.5) can0 {line}\n(2.0) can0 100#02\n")
+        assert [(f.timestamp, f.can_id, f.data) for f in load_can_log(log)] == [
+            (1_000_000, 0x100, bytearray([1])),
+            (2_000_000, 0x100, bytearray([2])),
+        ]
+
+    def test_asc_first_frame_is_read_without_the_events_line(self, tmp_path: Path) -> None:
+        """A header with no ``internal events logged`` line costs no frame."""
+        log = tmp_path / "drive.asc"
+        log.write_text(
+            "date Sat Dec 20 10:00:00.000 2026\n"
+            + "base hex  timestamps absolute\n"
+            + "   1.000000 1  100             Rx   d 1 01\n"
+            + "   2.000000 1  100             Rx   d 1 02\n"
+        )
+        assert [(f.can_id, f.data) for f in load_can_log(log)] == [
+            (0x100, bytearray([1])),
+            (0x100, bytearray([2])),
+        ]
+
+
+# ============================================================================
 # Lazy iteration
 # ============================================================================
 
@@ -511,6 +572,89 @@ class TestIterCanLog:
             if count >= 5:
                 break
         assert count == 5
+
+
+# ============================================================================
+# Frame kinds
+# ============================================================================
+
+_DATA = can.Message(
+    timestamp=0.0, arbitration_id=0x100, data=bytearray(range(1, 9)), is_extended_id=False
+)
+_ERROR = can.Message(
+    timestamp=0.25, arbitration_id=0, dlc=0, is_error_frame=True, is_extended_id=False
+)
+_REMOTE = can.Message(
+    timestamp=0.5, arbitration_id=0x200, dlc=2, is_remote_frame=True, is_extended_id=False
+)
+_DATA_FRAME = CANFrameTuple(
+    timestamp=0,
+    can_id=0x100,
+    dlc=DLCCode(8),
+    data=bytearray(range(1, 9)),
+    extended=False,
+    brs=None,
+    esi=None,
+)
+
+type _Reader = Literal["load", "iter"]
+
+
+def _kinds(folder: Path, suffix: Literal[".asc", ".blf"]) -> Path:
+    """Write a data frame, an error frame and a remote frame to a log of *suffix* in *folder*."""
+    path = folder / f"kinds{suffix}"
+    writer = can.Logger(path)
+    for msg in (_DATA, _ERROR, _REMOTE):
+        writer.on_message_received(msg)
+    writer.stop()
+    return path
+
+
+def _read(
+    reader: _Reader, path: Path, *, skip_error_frames: bool, skip_remote_frames: bool
+) -> list[CANFrameTuple]:
+    """Read *path* with *reader*, skipping the frames the flags name."""
+    if reader == "load":
+        return load_can_log(
+            path, skip_error_frames=skip_error_frames, skip_remote_frames=skip_remote_frames
+        )
+    return list(
+        iter_can_log(
+            path, skip_error_frames=skip_error_frames, skip_remote_frames=skip_remote_frames
+        )
+    )
+
+
+@pytest.mark.parametrize("suffix", [".asc", ".blf"])
+class TestFrameKinds:
+    """Each reader leaves out error frames and remote frames unless the caller keeps them."""
+
+    def test_load_leaves_them_out_by_default(
+        self, tmp_path: Path, suffix: Literal[".asc", ".blf"]
+    ) -> None:
+        """With no flag given, load_can_log gives the data frame alone."""
+        assert load_can_log(_kinds(tmp_path, suffix)) == [_DATA_FRAME]
+
+    def test_iter_leaves_them_out_by_default(
+        self, tmp_path: Path, suffix: Literal[".asc", ".blf"]
+    ) -> None:
+        """With no flag given, iter_can_log gives the data frame alone."""
+        assert list(iter_can_log(_kinds(tmp_path, suffix))) == [_DATA_FRAME]
+
+    @pytest.mark.parametrize(("skip_error", "skip_remote"), [(False, True), (True, False)])
+    def test_load_gives_what_iter_gives(
+        self,
+        tmp_path: Path,
+        suffix: Literal[".asc", ".blf"],
+        *,
+        skip_error: bool,
+        skip_remote: bool,
+    ) -> None:
+        """Given the same flags, load_can_log gives the frames iter_can_log gives."""
+        path = _kinds(tmp_path, suffix)
+        loaded = _read("load", path, skip_error_frames=skip_error, skip_remote_frames=skip_remote)
+        iterated = _read("iter", path, skip_error_frames=skip_error, skip_remote_frames=skip_remote)
+        assert loaded == iterated
 
 
 # ============================================================================

@@ -44,7 +44,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, NewType, TypedDict, cast
 
-from tools._common import WorkerCount, find_executable, run_capture, run_streaming, short_sha
+from tools._common import (
+    RelPath,
+    WorkerCount,
+    find_executable,
+    run_capture,
+    run_streaming,
+    short_sha,
+)
 from tools._documents import (
     DocumentShapeError,
     DocumentText,
@@ -57,10 +64,16 @@ from tools._documents import (
 from tools._resources import detect_cpus
 from tools.mutation_go import ShortSha
 from tools.mutation_report import (
+    LineNumber,
     MutantCount,
     MutationReport,
+    MutatorName,
     Observed,
+    RowText,
+    SurvivorKey,
     load_spec,
+    mutant_counts,
+    repo_line,
     scratch_tree_or_report,
 )
 
@@ -71,7 +84,7 @@ if TYPE_CHECKING:
 
     from tools._common import ExecutorFactory
     from tools._documents import Step, Value
-    from tools.mutation_report import SurvivorKey
+    from tools.mutation_report import LineReader
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # The crate, relative to the root of a tree: the sweep's is the scratch copy's.
@@ -684,8 +697,8 @@ def parse_outcomes(
 
 
 def outcomes_survivor_rows(
-    outcomes: Mapping[str, object], read_line: Callable[[str, int], str]
-) -> dict[SurvivorKey, int]:
+    outcomes: Mapping[str, object], read_line: LineReader
+) -> dict[SurvivorKey, MutantCount]:
     """Collect the survivors of an ``outcomes.json`` into rows.
 
     Each outcome's ``scenario`` is the mutant, with its ``name``, its file
@@ -693,27 +706,21 @@ def outcomes_survivor_rows(
     bucket.  ``read_line(file, line)`` supplies the source line, stripped
     before it keys the row.
     """
-    rows: dict[SurvivorKey, int] = collections.Counter()
+    rows: collections.Counter[SurvivorKey] = collections.Counter()
     for outcome in cast("list[Mapping[str, object]]", outcomes.get("outcomes", [])):
         if outcome.get("summary") != "MissedMutant":
             continue
         scenario = cast("Mapping[str, Mapping[str, object]]", outcome["scenario"])
         mutant = scenario["Mutant"]
-        file = f"rust/{mutant['file']}"
+        file = RelPath(f"rust/{mutant['file']}")
         span = cast("Mapping[str, Mapping[str, int]]", mutant["span"])
-        line = span["start"]["line"]
-        mutator = _POSITION_RE.sub("", str(mutant["name"]))
-        rows[(mutator, file, read_line(file, line).strip())] += 1
-    return rows
+        line = LineNumber(span["start"]["line"])
+        mutator = MutatorName(_POSITION_RE.sub("", str(mutant["name"])))
+        rows[SurvivorKey(mutator, file, RowText(read_line(file, line).strip()))] += 1
+    return mutant_counts(rows)
 
 
-def repo_line(file: str, line: int) -> str:
-    """Read the ``line``-th line (1-based) of ``file`` under the repository root."""
-    with (REPO_ROOT / file).open(encoding="utf-8") as src:
-        return src.read().split("\n")[line - 1]
-
-
-def rust_survivor_rows(artifact_dir: Path) -> dict[SurvivorKey, int] | None:
+def rust_survivor_rows(artifact_dir: Path) -> dict[SurvivorKey, MutantCount] | None:
     """Read the Rust sweep's survivor rows from its outcomes, if it wrote them."""
     path = artifact_dir / OUTCOMES
     if not path.is_file():

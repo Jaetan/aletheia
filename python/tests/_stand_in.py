@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, NamedTuple, NewType, Protocol, cast
 import pytest
 from _c_entries import configured_library
 from _processes import CommandWord, ProcessId
+from _repo_root import REPO_ROOT
 
 from aletheia.client._entries import AletheiaLibrary
 
@@ -50,8 +51,6 @@ def install_stand_in(
 # A stand-in kernel's name, the stem of its source under haskell-shim/test.
 StandInName = NewType("StandInName", str)
 
-_REPO = Path(__file__).resolve().parents[2]
-
 
 def stand_in_kernel(name: StandInName) -> Path:
     """Return the stand-in kernel the build makes beside the library the tests run against.
@@ -60,7 +59,7 @@ def stand_in_kernel(name: StandInName) -> Path:
     names, or the repository's ``build/``.
     """
     lib = os.environ.get("ALETHEIA_LIB")
-    built = Path(lib).parent if lib else _REPO / "build"
+    built = Path(lib).parent if lib else REPO_ROOT / "build"
     path = built / "stand-ins" / f"{name}.so"
     assert path.exists(), f"stand-in {path} not built; run 'cabal run shake -- build'"
     return path
@@ -229,7 +228,7 @@ def driving_a_held_build(
         try:
             driver = subprocess.Popen(
                 [sys.executable, "-c", source],
-                cwd=_REPO,
+                cwd=REPO_ROOT,
                 env=os.environ
                 | {
                     "PATH": f"{cabal.parent}{os.pathsep}{os.environ['PATH']}",

@@ -27,7 +27,8 @@ from __future__ import annotations
 import sys
 import time
 
-from tools._common import agda_tree_lock, emit
+from tools._agda_lock import agda_tree_lock
+from tools._common import emit
 from tools._warm import SRC, WarmAgda
 
 

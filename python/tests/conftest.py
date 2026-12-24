@@ -29,6 +29,11 @@ _REPO_ROOT = next(
 )
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
+# The benchmark harnesses lie in ``<repo>/python/benchmarks``, which mutmut's copy
+# does not hold.  Their directory goes last, so the copy's package is found first.
+_PYTHON_DIR = str(_REPO_ROOT / "python")
+if _PYTHON_DIR not in sys.path:
+    sys.path.append(_PYTHON_DIR)
 
 # Every test runs under the determinism guard: a clock that stands still unless
 # the test advances it, and no thread, sleep or timed wait.  ``pytester`` runs

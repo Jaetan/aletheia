@@ -7,7 +7,9 @@ python-can is a third-party library with incomplete type annotations.
 """
 
 from collections.abc import Iterator
+from io import BufferedIOBase
 from os import PathLike
+from types import TracebackType
 from typing import Self
 
 class Message:
@@ -57,3 +59,34 @@ class ASCWriter:
     def __init__(self, filename: str | PathLike[str], channel: int = 1) -> None: ...
     def on_message_received(self, msg: Message) -> None: ...
     def stop(self) -> None: ...
+
+class MessageWriter:
+    """Write CAN messages to a log file, in the format its extension names."""
+
+    def __enter__(self) -> Self: ...
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None: ...
+    def on_message_received(self, msg: Message) -> None: ...
+    def stop(self) -> None: ...
+
+class BLFReader(Iterator[Message]):
+    """Read CAN messages from a BLF file; its header is read when it is made."""
+
+    file_size: int
+
+    def __init__(self, file: BufferedIOBase) -> None: ...
+    def __iter__(self) -> Self: ...
+    def __next__(self) -> Message: ...
+    def stop(self) -> None: ...
+
+class BLFWriter(MessageWriter):
+    """Write CAN messages to a BLF file, in containers of at most *max_container_size* bytes."""
+
+    def __init__(self, file: PathLike[str], *, max_container_size: int = ...) -> None: ...
+
+def Logger(filename: PathLike[str]) -> MessageWriter:
+    """Return the writer for the format the extension of *filename* names."""

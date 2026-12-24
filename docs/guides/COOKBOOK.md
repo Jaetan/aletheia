@@ -264,7 +264,7 @@ frames = load_can_log("drive.log")
 # Include everything
 frames = load_can_log("drive.log", skip_error_frames=False, skip_remote_frames=False)
 
-# Strict mode: raise on corrupt frames instead of skipping
+# Strict mode: raise on a damaged frame or a cut log instead of reading past it
 frames = load_can_log("drive.log", on_error="raise")
 ```
 
