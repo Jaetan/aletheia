@@ -105,7 +105,7 @@ dev = [
     # fixed seed without promising them across its releases.  So every install
     # draws what CI draws, and a bump of this pin is the one change that can
     # move the sample.
-    "hypothesis==6.177.1",
+    "hypothesis==6.179.0",
     # The tools of the lint gates, each pinned to one release: a tool's findings
     # are the gate, and under a range a fresh venv, as every CI run makes, takes
     # a release this one does not hold, whose new findings turn CI red over
@@ -120,7 +120,7 @@ dev = [
     # Both are correct code.  Their pins move to a release that reads it so.
     "pylint==4.1.5",
     "astroid==4.3.4",
-    "basedpyright==1.40.2",
+    "basedpyright==1.40.3",
     "ruff==0.17.8",
     # AGENTS.md Python cat 25 long-run sub-check — psutil drives
     # ``python/benchmarks/stability.py`` (the RSS, and the process filesystem
